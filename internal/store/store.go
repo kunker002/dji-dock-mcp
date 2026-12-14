@@ -104,6 +104,19 @@ CREATE TABLE IF NOT EXISTS mcp_keys (
 	created_at INTEGER NOT NULL,
 	last_used_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS mqtt_users (
+	id TEXT PRIMARY KEY,
+	username TEXT NOT NULL UNIQUE,
+	salt TEXT NOT NULL,
+	password_hash TEXT NOT NULL,
+	role TEXT NOT NULL DEFAULT 'device',
+	allowed_sns TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	remark TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	last_login_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS audit_logs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	source TEXT NOT NULL,
@@ -694,4 +707,84 @@ func (s *Store) ListAudit(limit int) ([]*AuditLog, error) {
 		out = append(out, &a)
 	}
 	return out, rows.Err()
+}
+
+// ---------- embedded broker users ----------
+
+// MQTTUser is an account on the embedded MQTT broker.
+type MQTTUser struct {
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	Salt         string `json:"-"`
+	PasswordHash string `json:"-"`
+	// Role: device (docks / RCs, optionally restricted to AllowedSNs) or platform (full access).
+	Role        string `json:"role"`
+	AllowedSNs  string `json:"allowed_sns"` // comma separated, empty = any
+	Enabled     bool   `json:"enabled"`
+	Remark      string `json:"remark"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+	LastLoginAt int64  `json:"last_login_at"`
+}
+
+const mqttUserCols = `id,username,salt,password_hash,role,allowed_sns,enabled,remark,created_at,updated_at,last_login_at`
+
+func scanMQTTUser(sc interface{ Scan(...any) error }) (*MQTTUser, error) {
+	var u MQTTUser
+	var en int
+	if err := sc.Scan(&u.ID, &u.Username, &u.Salt, &u.PasswordHash, &u.Role, &u.AllowedSNs, &en, &u.Remark, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+		return nil, err
+	}
+	u.Enabled = en == 1
+	return &u, nil
+}
+
+func (s *Store) ListMQTTUsers() ([]*MQTTUser, error) {
+	rows, err := s.db.Query(`SELECT ` + mqttUserCols + ` FROM mqtt_users ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*MQTTUser{}
+	for rows.Next() {
+		u, err := scanMQTTUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetMQTTUser(id string) (*MQTTUser, error) {
+	u, err := scanMQTTUser(s.db.QueryRow(`SELECT `+mqttUserCols+` FROM mqtt_users WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) CreateMQTTUser(u *MQTTUser) error {
+	u.CreatedAt, u.UpdatedAt = now(), now()
+	_, err := s.db.Exec(`INSERT INTO mqtt_users(`+mqttUserCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,0)`,
+		u.ID, u.Username, u.Salt, u.PasswordHash, u.Role, u.AllowedSNs, b2i(u.Enabled), u.Remark, u.CreatedAt, u.UpdatedAt)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		return errors.New("用户名已存在")
+	}
+	return err
+}
+
+func (s *Store) UpdateMQTTUser(u *MQTTUser) error {
+	_, err := s.db.Exec(`UPDATE mqtt_users SET salt=?, password_hash=?, role=?, allowed_sns=?, enabled=?, remark=?, updated_at=? WHERE id=?`,
+		u.Salt, u.PasswordHash, u.Role, u.AllowedSNs, b2i(u.Enabled), u.Remark, now(), u.ID)
+	return err
+}
+
+func (s *Store) TouchMQTTUser(id string) {
+	_, _ = s.db.Exec(`UPDATE mqtt_users SET last_login_at=? WHERE id=?`, now(), id)
+}
+
+func (s *Store) DeleteMQTTUser(id string) error {
+	_, err := s.db.Exec(`DELETE FROM mqtt_users WHERE id=?`, id)
+	return err
 }

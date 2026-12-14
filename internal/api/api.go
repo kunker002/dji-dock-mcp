@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kunker002/dji-dock-mcp/internal/broker"
 	"github.com/kunker002/dji-dock-mcp/internal/mcpserver"
 	"github.com/kunker002/dji-dock-mcp/internal/service"
 	"github.com/kunker002/dji-dock-mcp/internal/settings"
@@ -29,11 +30,12 @@ type Server struct {
 	web     fs.FS
 	version string
 	info    map[string]any
+	broker  *broker.Broker
 }
 
 // New creates the API server. web may be nil (API only). info is extra runtime info shown on the overview.
-func New(svc *service.Service, m *mcpserver.Server, web fs.FS, version string, info map[string]any) *Server {
-	return &Server{svc: svc, mcp: m, web: web, version: version, info: info}
+func New(svc *service.Service, m *mcpserver.Server, web fs.FS, version string, info map[string]any, b *broker.Broker) *Server {
+	return &Server{svc: svc, mcp: m, web: web, version: version, info: info, broker: b}
 }
 
 type ctxUser struct{}
@@ -167,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.svc.TakeoffToPoint(r.Context(), s.actor(r), in)
 		respond(w, out, err)
 	}))
+	s.brokerRoutes(mux, a)
 	mux.HandleFunc("GET /api/mqtt/status", a(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.svc.Hub.Statuses()) }))
 	mux.HandleFunc("GET /api/geo/search", a(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -419,7 +422,6 @@ func masked(a settings.All) settings.All {
 	a.MQTT.Brokers = brokers
 	a.Map.AmapKey = maskStr(a.Map.AmapKey)
 	a.Map.AmapSecret = maskStr(a.Map.AmapSecret)
-	a.MQTT.DevicePassword = maskStr(a.MQTT.DevicePassword)
 	a.OSS.SecretKey = maskStr(a.OSS.SecretKey)
 	a.Live.GBAgentPwd = maskStr(a.Live.GBAgentPwd)
 	return a
@@ -481,7 +483,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 				b.Password = keep(b.Password, old[b.ID].Password)
 			}
 			v.BrokerURL, v.Username, v.Password, v.ClientID = "", "", "", ""
-			v.DevicePassword = keep(v.DevicePassword, a.MQTT.DevicePassword)
+			v.DeviceUsername, v.DevicePassword = "", ""
 			a.MQTT = v
 		case "live":
 			var v settings.Live

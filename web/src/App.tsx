@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { Avatar, Dropdown, Layout, Menu, Spin, theme } from 'antd'
 import {
   ApiOutlined, AlertOutlined, CloudServerOutlined, DashboardOutlined, DatabaseOutlined, LogoutOutlined,
-  NodeIndexOutlined, PictureOutlined, EnvironmentOutlined, ScheduleOutlined, SettingOutlined, UserOutlined, VideoCameraOutlined, KeyOutlined, ProfileOutlined,
+  NodeIndexOutlined, PictureOutlined, EnvironmentOutlined, TeamOutlined, ScheduleOutlined, SettingOutlined, UserOutlined, VideoCameraOutlined, KeyOutlined, ProfileOutlined,
 } from '@ant-design/icons'
 import { TOKEN_KEY, get } from './api'
 import Login from './pages/Login'
@@ -19,6 +19,7 @@ const Alerts = lazy(() => import('./pages/Alerts'))
 const McpPage = lazy(() => import('./pages/Mcp'))
 const MapSettings = lazy(() => import('./pages/MapSettings'))
 const Places = lazy(() => import('./pages/Places'))
+const BrokerPage = lazy(() => import('./pages/Broker'))
 const Logs = lazy(() => import('./pages/Logs'))
 import PasswordModal from './components/PasswordModal'
 
@@ -37,6 +38,7 @@ const menu = [
       { key: '/settings/live', icon: <VideoCameraOutlined />, label: '直播推流' },
       { key: '/settings/storage', icon: <DatabaseOutlined />, label: 'OSS 存储' },
       { key: '/settings/platform', icon: <ApiOutlined />, label: '平台与 MQTT' },
+      { key: '/settings/broker', icon: <TeamOutlined />, label: '内置 MQTT' },
       { key: '/settings/map', icon: <EnvironmentOutlined />, label: '高德地图' },
     ],
   },
@@ -105,6 +107,7 @@ function Shell() {
             <Route path="/settings/storage" element={<StorageSettings />} />
             <Route path="/settings/platform" element={<PlatformSettings />} />
             <Route path="/settings/map" element={<MapSettings />} />
+            <Route path="/settings/broker" element={<BrokerPage />} />
             <Route path="/places" element={<Places />} />
             <Route path="/mcp-service" element={<McpPage />} />
             <Route path="/logs" element={<Logs />} />

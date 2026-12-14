@@ -84,7 +84,8 @@ make build    # 输出 bin/dji-dock-mcp、bin/dock-simulator
 | --- | --- |
 | 系统配置 → **直播推流** | 推流协议 `url_type`（RTMP / WHIP / GB28181 / Agora）、**推流地址模板**、**播放地址模板**（FLV/HLS/WebRTC/RTMP）、默认清晰度。模板变量：`{sn}` `{gateway}` `{camera}` `{video}` `{stream}`（= `{sn}_{camera}`） |
 | 系统配置 → **OSS 存储** | 类型（ali/aws/minio）、Endpoint、Bucket、Region、AK/SK、凭证方式（STS 推荐 / 静态）、RoleArn、有效期、对象前缀、**媒体访问地址前缀**，可一键测试获取凭证 |
-| 系统配置 → **平台与 MQTT** | **多个 MQTT Broker**（名称、地址、账号、启用开关、实时连接状态）、内置 Broker 的设备接入账号、指令超时；App ID/Key/License、NTP、组织 ID、组织名、绑定码、是否自动接受绑定、**平台对外地址** |
+| 系统配置 → **平台与 MQTT** | **多个 MQTT Broker**（名称、地址、账号、启用开关、实时连接状态）、指令超时；App ID/Key/License、NTP、组织 ID、组织名、绑定码、是否自动接受绑定、**平台对外地址** |
+| 系统配置 → **内置 MQTT** | 内置 Broker 的 **接入账号管理**（新建 / 改密 / 启用禁用 / 删除，角色：设备 或 平台，可限制只允许指定网关 SN）、**在线客户端** 列表与踢下线 |
 | 系统配置 → **高德地图** | 高德 Web 服务 Key、数字签名私钥（可选）、默认城市 |
 | **设备管理** | 设置机场 **别名**（唯一，MCP 中可用别名代替 SN）；机场详情 →「安全起飞参数」；直播预览、远程调试 |
 | **地名搜索** | 地名 / POI 搜索、地址转经纬度、经纬度转地址，结果可一键「起飞前往」 |
@@ -100,7 +101,7 @@ make build    # 输出 bin/dji-dock-mcp、bin/dock-simulator
 ## 机场接入
 
 1. 在 [大疆开发者网站](https://developer.dji.com/) 创建应用，把 App ID / Key / License 填到「平台与 MQTT」。
-2. 「平台与 MQTT」里确认 **组织 ID**、设备接入账号（默认 `dock / dock123456`，请修改）。
+2. 「平台与 MQTT」里确认 **组织 ID**；「内置 MQTT」里为机场建接入账号（首次启动自动创建 `dock / dock123456`，请修改密码或删除）。
 3. 用 DJI Pilot 2 连接机场，进入 **机场设置 → 云服务 / 上云 API**（不同固件入口名称略有不同），填写：
    - MQTT 网关地址：`tcp://<服务器IP>:1883`，账号密码为上面的设备接入账号
    - 组织 ID、绑定码（若配置了）、设备名称
@@ -119,6 +120,16 @@ make build    # 输出 bin/dji-dock-mcp、bin/dock-simulator
 
 每个 Broker 都会被同时连接。平台会记住每台设备是从哪个 Broker 上报的，下发指令、回复设备请求时自动走同一个 Broker；
 因此不同站点的机场可以接入不同的 EMQX / 内置 Broker。旧版本的单 Broker 配置会在启动时自动迁移为「默认 Broker」。
+
+## 内置 MQTT 与账号
+
+默认启用内置 MQTT Broker（`-mqtt-embedded`），机场可直接连本程序，无需另装 EMQX。账号在后台「系统配置 → 内置 MQTT」管理：
+
+- 密码加盐哈希存储（PBKDF2-SHA256），修改密码或禁用账号会立即断开该账号的连接
+- **设备** 角色可填写「允许的设备 SN」（网关 / 机场 SN），只能收发 `thing/product/{sn}/…`、`sys/product/{sn}/…`，机场下挂的飞行器自动放行；留空则不限制
+- **平台** 角色拥有全部主题权限；「平台与 MQTT」里指向本机内置 Broker 的连接账号自动拥有平台权限
+- 在线客户端列表显示 Client ID、账号、来源 IP、连接时间，可踢下线
+- 旧版本设置里的设备账号会在启动时自动迁移为账号表中的一条记录
 
 ## 安全起飞参数
 

@@ -45,9 +45,9 @@ type MQTT struct {
 	Password  string `json:"password,omitempty"`
 	ClientID  string `json:"client_id,omitempty"`
 
-	// DeviceUsername / DevicePassword are the credentials docks use on the embedded broker.
-	DeviceUsername string `json:"device_username"`
-	DevicePassword string `json:"device_password"`
+	// Legacy embedded-broker device account (migrated into the MQTT user table).
+	DeviceUsername string `json:"device_username,omitempty"`
+	DevicePassword string `json:"device_password,omitempty"`
 	// ServiceTimeoutSec bounds how long we wait for a services_reply.
 	ServiceTimeoutSec int `json:"service_timeout_sec"`
 }
@@ -137,8 +137,6 @@ func Defaults() All {
 				ID: "default", Name: "默认 Broker", Enabled: true,
 				BrokerURL: "tcp://127.0.0.1:1883", ClientID: "dji-dock-mcp",
 			}},
-			DeviceUsername:    "dock",
-			DevicePassword:    "dock123456",
 			ServiceTimeoutSec: 30,
 		},
 		Live: Live{

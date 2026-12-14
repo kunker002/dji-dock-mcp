@@ -41,9 +41,7 @@ export default function PlatformSettings() {
             )}
           </Form.List>
           <Row gutter={12} style={{ marginTop: 24 }}>
-            <Col xs={24} md={8}><Form.Item name="device_username" label="设备接入用户名（内置 Broker）"><Input /></Form.Item></Col>
-            <Col xs={24} md={8}><Form.Item name="device_password" label="设备接入密码（内置 Broker）"><Input.Password /></Form.Item></Col>
-            <Col xs={24} md={8}><Form.Item name="service_timeout_sec" label="指令应答超时(秒)"><InputNumber min={5} max={300} style={{ width: '100%' }} /></Form.Item></Col>
+            <Col xs={24} md={8}><Form.Item name="service_timeout_sec" label="指令应答超时(秒)" extra="内置 Broker 的机场接入账号请到「系统配置 → 内置 MQTT」管理"><InputNumber min={5} max={300} style={{ width: '100%' }} /></Form.Item></Col>
           </Row>
         </Form>
       </Card>
