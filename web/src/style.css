@@ -1,0 +1,9 @@
+html, body, #root { height: 100%; margin: 0; }
+.logo { height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 20px; color: #fff; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; }
+.logo img { width: 28px; height: 28px; }
+.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.page-header h2 { margin: 0; font-size: 20px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+pre.json { background: #f6f8fa; padding: 12px; border-radius: 6px; max-height: 420px; overflow: auto; font-size: 12px; margin: 0; }
+.player { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+.login-wrap { min-height: 100%; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0b1f3a 0%, #1668dc 100%); }
