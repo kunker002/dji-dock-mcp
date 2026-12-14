@@ -54,20 +54,22 @@ func (s *Service) onStatus(gw string, msg *dji.Message) {
 		}
 	}
 	broker := s.brokerOf(gw)
+	dom, typ, sub := int(t.Domain), int(t.Type), int(t.SubType)
 	_ = s.St.UpsertDeviceTopo(&store.Device{
-		SN: gw, GatewaySN: gw, Domain: t.Domain, Type: t.Type, SubType: t.SubType,
-		Model: dji.ModelKey(t.Domain, t.Type, t.SubType), ThingVersion: t.ThingVersion, Online: true, BrokerID: broker,
+		SN: gw, GatewaySN: gw, Domain: dom, Type: typ, SubType: sub,
+		Model: dji.ModelKey(dom, typ, sub), ThingVersion: t.ThingVersion, Online: true, BrokerID: broker,
 	})
 	keep := []string{}
 	for _, sd := range t.SubDevices {
 		keep = append(keep, sd.SN)
+		sdom, styp, ssub := int(sd.Domain), int(sd.Type), int(sd.SubType)
 		_ = s.St.UpsertDeviceTopo(&store.Device{
-			SN: sd.SN, GatewaySN: gw, Domain: sd.Domain, Type: sd.Type, SubType: sd.SubType,
-			Model: dji.ModelKey(sd.Domain, sd.Type, sd.SubType), ThingVersion: sd.ThingVersion, Online: true, BrokerID: broker,
+			SN: sd.SN, GatewaySN: gw, Domain: sdom, Type: styp, SubType: ssub,
+			Model: dji.ModelKey(sdom, styp, ssub), ThingVersion: sd.ThingVersion, Online: true, BrokerID: broker,
 		})
 	}
 	_ = s.St.SetSubDevicesOffline(gw, keep)
-	s.Log.Info("update_topo", "gateway", gw, "model", dji.ModelName(t.Domain, t.Type, t.SubType), "sub_devices", keep)
+	s.Log.Info("update_topo", "gateway", gw, "model", dji.ModelName(dom, typ, sub), "sub_devices", keep)
 	_ = s.Hub.Publish(broker, dji.SysTopic(gw, "status_reply"), msg.Reply(map[string]any{"result": 0}))
 }
 

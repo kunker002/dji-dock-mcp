@@ -1,5 +1,6 @@
 import type React from 'react'
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   App, Badge, Button, Card, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Table, Tabs, Tag, Typography,
 } from 'antd'
@@ -222,7 +223,7 @@ function DeviceDrawer({ sn, onClose }: { sn?: string; onClose: () => void }) {
             ),
           },
           { key: 'live', label: '直播', children: <LivePanel sn={d.sn} /> },
-          ...(d.kind === 'dock' ? [{ key: 'params', label: '安全起飞参数', children: <DockParams sn={d.sn} /> }] : []),
+          ...(d.kind === 'dock' ? [{ key: 'params', label: '安全飞行参数', children: <DockParams sn={d.sn} /> }] : []),
           ...(gw ? [{ key: 'ctl', label: '控制', children: <ControlPanel d={d.kind === 'dock' ? d : { ...d, sn: gw, kind: 'other' as const }} /> }] : []),
           { key: 'osd', label: 'OSD 原始数据', children: <JsonView value={d.osd || {}} /> },
           { key: 'state', label: 'State 原始数据', children: <JsonView value={d.state || {}} /> },
@@ -238,6 +239,8 @@ export default function Devices() {
   const { data, loading, reload } = usePoll<Device[]>(`/api/devices${onlineOnly ? '?online=1' : ''}`, 5000)
   const [sel, setSel] = useState<string>()
   const [edit, setEdit] = useState<Device>()
+  const [paramsOf, setParamsOf] = useState<Device>()
+  const nav = useNavigate()
   const [form] = Form.useForm()
 
   return (
@@ -266,6 +269,8 @@ export default function Devices() {
                 <Space>
                   <a onClick={() => setSel(d.sn)}>详情</a>
                   <a onClick={() => { setEdit(d); form.setFieldsValue({ nickname: d.nickname }) }}>设置别名</a>
+                  {d.kind === 'dock' && <a onClick={() => setParamsOf(d)}>安全飞行参数</a>}
+                  {d.kind === 'dock' && <a onClick={() => nav(`/flight-debug?sn=${encodeURIComponent(d.sn)}`)}>飞行调试</a>}
                   <Popconfirm title="从平台删除该设备记录？（设备再次上线会自动出现）" onConfirm={async () => { await del(`/api/devices/${d.sn}`); reload() }}>
                     <a style={{ color: '#ff4d4f' }}>删除</a>
                   </Popconfirm>
@@ -275,6 +280,9 @@ export default function Devices() {
           ]} />
       </Card>
       <DeviceDrawer sn={sel} onClose={() => setSel(undefined)} />
+      <Drawer open={!!paramsOf} title={`安全飞行参数 · ${paramsOf?.nickname || paramsOf?.sn}`} onClose={() => setParamsOf(undefined)} width={560} destroyOnHidden>
+        {paramsOf && <DockParams sn={paramsOf.sn} />}
+      </Drawer>
       <Drawer open={!!edit} title={`设置别名 · ${edit?.sn}`} onClose={() => setEdit(undefined)} width={400}
         extra={<Button type="primary" onClick={async () => {
           const v = form.getFieldsValue()

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Alert, App, AutoComplete, Badge, Button, Card, Col, Descriptions, Empty, InputNumber, List, Popconfirm, Row, Select, Space, Switch, Table, Tag, Typography,
 } from 'antd'
@@ -22,8 +23,11 @@ const fmt = (v: any, d = 1) => (typeof v === 'number' ? v.toFixed(d) : v ?? '-')
 
 export default function FlightDebug() {
   const { message } = App.useApp()
+  const [params, setParams] = useSearchParams()
   const [docks, setDocks] = useState<Device[]>([])
-  const [sn, setSn] = useState<string>()
+  const [loaded, setLoaded] = useState(false)
+  const sn = params.get('sn') || undefined
+  const setSn = (v?: string) => setParams(v ? { sn: v } : {}, { replace: true })
   const { data: st, reload } = usePoll<Status>(sn ? `/api/devices/${sn}/flight-status` : null, 2000)
   const [lat, setLat] = useState<number | null>(null)
   const [lng, setLng] = useState<number | null>(null)
@@ -34,12 +38,15 @@ export default function FlightDebug() {
   const [kw, setKw] = useState('')
   const [places, setPlaces] = useState<Place[]>([])
 
+  const loadDocks = () => get<Device[]>('/api/devices').then((l) => {
+    // 机场是网关设备；kind 判断失败（旧数据）时也把非遥控器的网关列出来
+    const ds = l.filter((d) => d.kind === 'dock' || (d.sn === d.gateway_sn && d.kind === 'other'))
+    setDocks(ds)
+    setLoaded(true)
+    if (!sn && ds.length) setSn((ds.find((d) => d.online) || ds[0]).sn)
+  }).catch((e) => { setLoaded(true); message.error(e.message) })
   useEffect(() => {
-    get<Device[]>('/api/devices').then((l) => {
-      const ds = l.filter((d) => d.kind === 'dock')
-      setDocks(ds)
-      if (!sn && ds.length) setSn((ds.find((d) => d.online) || ds[0]).sn)
-    })
+    loadDocks()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -91,12 +98,19 @@ export default function FlightDebug() {
       <div className="page-header">
         <h2>飞行调试</h2>
         <Space>
-          <Select style={{ width: 300 }} value={sn} onChange={setSn} placeholder="选择机场"
+          <Select style={{ width: 320 }} value={sn} onChange={setSn} placeholder={loaded && !docks.length ? '暂无机场，请先让机场接入平台' : '选择机场'}
+            showSearch optionFilterProp="label" notFoundContent="暂无机场"
             options={docks.map((d) => ({ value: d.sn, label: `${d.nickname || d.callsign || d.sn}（${d.sn}）${d.online ? '' : ' · 离线'}` }))} />
-          <Button icon={<ReloadOutlined />} onClick={() => reload()} />
+          <Button icon={<ReloadOutlined />} onClick={() => { loadDocks(); reload() }} />
         </Space>
       </div>
-      {!sn ? <Card><Empty description="暂无机场" /></Card> : (
+      {!sn ? (
+        <Card>
+          <Empty description={loaded && !docks.length
+            ? <span>还没有机场接入平台。机场在 MQTT 上线并上报 update_topo 后会自动出现在 <Link to="/devices">设备管理</Link> 和这里。</span>
+            : '请选择机场'} />
+        </Card>
+      ) : (
         <Row gutter={16}>
           <Col xs={24} xl={14}>
             <Card title="实时状态" size="small">

@@ -179,8 +179,8 @@ func main() {
 	log.Printf("connected to %s as dock %s / drone %s", *broker, *dockSN, *droneSN)
 
 	s.pub("sys/product/"+*dockSN+"/status", "update_topo", map[string]any{
-		"domain": 3, "type": 2, "sub_type": 0, "device_secret": "x", "nonce": "x", "thing_version": "1.1.2",
-		"sub_devices": []map[string]any{{"sn": *droneSN, "domain": 0, "type": 91, "sub_type": 0, "index": "A", "device_secret": "x", "nonce": "x", "thing_version": "1.1.2"}},
+		"domain": "3", "type": 2, "sub_type": 0, "device_secret": "x", "nonce": "x", "thing_version": "1.1.2",
+		"sub_devices": []map[string]any{{"sn": *droneSN, "domain": "0", "type": 91, "sub_type": 0, "index": "A", "device_secret": "x", "nonce": "x", "thing_version": "1.1.2"}},
 	}, false)
 
 	for _, step := range []struct {

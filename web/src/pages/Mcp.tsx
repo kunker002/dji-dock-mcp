@@ -23,7 +23,7 @@ const tools = [
   ['list_media', '媒体文件与访问链接'],
   ['list_hms_alerts', 'HMS 告警'],
   ['get_recent_events', '最近设备事件'],
-  ['get_dock_safety_params', '机场安全起飞参数'],
+  ['get_dock_safety_params', '机场安全飞行参数'],
   ['takeoff_to_point', '一键起飞到经纬度或地名'],
   ['fly_to_point / fly_to_point_stop', '空中指点飞行 / 停止'],
   ['search_place', '高德地名 / POI 搜索'],

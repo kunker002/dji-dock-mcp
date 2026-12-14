@@ -4,6 +4,7 @@ package dji
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,23 +109,45 @@ func ModelName(domain, typ, sub int) string {
 	return ModelKey(domain, typ, sub)
 }
 
+// FlexInt accepts both JSON numbers and numeric strings. Real docks report
+// update_topo domain as a string ("3") while type/sub_type are numbers.
+type FlexInt int
+
+func (f *FlexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		v, ferr := strconv.ParseFloat(s, 64)
+		if ferr != nil {
+			return fmt.Errorf("invalid integer %q", s)
+		}
+		n = int(v)
+	}
+	*f = FlexInt(n)
+	return nil
+}
+
 // UpdateTopo is the payload of sys/product/{sn}/status method=update_topo.
 type UpdateTopo struct {
-	Domain       int    `json:"domain"`
-	Type         int    `json:"type"`
-	SubType      int    `json:"sub_type"`
-	DeviceSecret string `json:"device_secret"`
-	Nonce        string `json:"nonce"`
-	ThingVersion string `json:"thing_version"`
+	Domain       FlexInt `json:"domain"`
+	Type         FlexInt `json:"type"`
+	SubType      FlexInt `json:"sub_type"`
+	DeviceSecret string  `json:"device_secret"`
+	Nonce        string  `json:"nonce"`
+	ThingVersion string  `json:"thing_version"`
 	SubDevices   []struct {
-		SN           string `json:"sn"`
-		Domain       int    `json:"domain"`
-		Type         int    `json:"type"`
-		SubType      int    `json:"sub_type"`
-		Index        string `json:"index"`
-		DeviceSecret string `json:"device_secret"`
-		Nonce        string `json:"nonce"`
-		ThingVersion string `json:"thing_version"`
+		SN           string  `json:"sn"`
+		Domain       FlexInt `json:"domain"`
+		Type         FlexInt `json:"type"`
+		SubType      FlexInt `json:"sub_type"`
+		Index        string  `json:"index"`
+		DeviceSecret string  `json:"device_secret"`
+		Nonce        string  `json:"nonce"`
+		ThingVersion string  `json:"thing_version"`
 	} `json:"sub_devices"`
 }
 
