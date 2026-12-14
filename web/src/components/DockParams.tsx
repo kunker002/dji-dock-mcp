@@ -4,7 +4,7 @@ import { get, put } from '../api'
 
 const opt = (pairs: [number, string][]) => pairs.map(([value, label]) => ({ value, label }))
 
-export default function DockParams({ sn }: { sn: string }) {
+export default function DockParams({ sn, onSaved }: { sn: string; onSaved?: () => void }) {
   const [form] = Form.useForm()
   const { message } = App.useApp()
   const [defaults, setDefaults] = useState<any>()
@@ -21,6 +21,7 @@ export default function DockParams({ sn }: { sn: string }) {
     try {
       await put(`/api/devices/${sn}/params`, v)
       message.success('已保存')
+      onSaved?.()
     } catch (e: any) {
       message.error(e.message)
     } finally {
@@ -48,7 +49,10 @@ export default function DockParams({ sn }: { sn: string }) {
           {num('max_speed', '指点飞行最大速度 (m/s)', 1, 15)}
           {num('min_battery', '起飞最低电量 (%)', 0, 100, '0 表示不检查')}
           {num('max_wind_speed', '起飞最大风速 (m/s)', 0, 30, '0 表示不检查')}
+          {num('max_distance', '最大飞行距离 (m)', 0, 100000, '目标点距机场的水平距离上限，0 表示不限制')}
+          {num('max_height', '最大相对高度 (m)', 0, 3000, '目标点相对机场的高度上限，0 表示不限制')}
           <Col span={12}><Form.Item name="block_on_rain" label="降雨时禁止起飞" valuePropName="checked"><Switch /></Form.Item></Col>
+          <Col span={12}><Form.Item name="require_idle" label="起飞前要求机场空闲且飞机在舱" valuePropName="checked"><Switch /></Form.Item></Col>
         </Row>
         <Space>
           <Button type="primary" loading={busy} onClick={save}>保存</Button>

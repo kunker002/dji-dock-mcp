@@ -196,6 +196,7 @@ type takeoffIn struct {
 	Height         float64 `json:"height,omitempty" jsonschema:"目标高度，相对机场（米），默认取机场的指点飞行高度"`
 	AbsoluteHeight float64 `json:"absolute_height,omitempty" jsonschema:"目标椭球高（米），填写后忽略 height"`
 	MaxSpeed       int     `json:"max_speed,omitempty" jsonschema:"最大速度 m/s 1~15，默认取机场安全参数"`
+	Simulate       bool    `json:"simulate,omitempty" jsonschema:"模拟飞行（simulate_mission），飞行器不会真正起飞，用于调试（Dock 2/3）"`
 }
 
 type searchIn struct {
@@ -385,7 +386,10 @@ func (s *Server) register() {
 	add(s, "get_dock_safety_params", "机场安全参数", "查看机场的安全起飞参数（安全起飞高度、返航高度、指点飞行高度、失控动作、最大速度、风速/电量/降雨起飞限制等），航线任务和一键起飞会使用这些参数。", true,
 		func(ctx context.Context, in dockRefIn) (any, error) { return svc.GetDockParams(in.DockSN) })
 
-	add(s, "takeoff_to_point", "一键起飞到目标点", "让机场内飞行器按该机场的安全起飞参数起飞并飞往目标点（先抢夺飞行控制权，再下发 takeoff_to_point）。目标可直接给 WGS-84 经纬度，或给地名由高德解析。起飞前会按机场安全参数检查风速、降雨、电量。", false,
+	add(s, "get_flight_status", "飞行状态与起飞前检查", "获取机场与其飞行器的实时状态、机场安全参数、起飞前检查清单（风速、降雨、电量、机场空闲、飞机在舱）和最近事件。起飞前建议先调用。", true,
+		func(ctx context.Context, in dockRefIn) (any, error) { return svc.FlightStatus(in.DockSN) })
+
+	add(s, "takeoff_to_point", "一键起飞到目标点", "让机场内飞行器按该机场的安全起飞参数起飞并飞往目标点（先抢夺飞行控制权，再下发 takeoff_to_point）。目标可直接给 WGS-84 经纬度，或给地名由高德解析。起飞前会按机场安全参数检查风速、降雨、电量、机场空闲、飞机在舱、最大飞行距离与最大高度。", false,
 		func(ctx context.Context, in takeoffIn) (any, error) {
 			if err := s.requireControl(); err != nil {
 				return nil, err
@@ -402,7 +406,7 @@ func (s *Server) register() {
 				in.Latitude, in.Longitude, place = p.Latitude, p.Longitude, p
 			}
 			out, err := svc.TakeoffToPoint(ctx, actorFrom(ctx), service.TakeoffInput{DockSN: in.DockSN, Latitude: in.Latitude, Longitude: in.Longitude,
-				Height: in.Height, AbsoluteHeight: in.AbsoluteHeight, MaxSpeed: in.MaxSpeed})
+				Height: in.Height, AbsoluteHeight: in.AbsoluteHeight, MaxSpeed: in.MaxSpeed, Simulate: in.Simulate})
 			if err != nil {
 				return nil, err
 			}

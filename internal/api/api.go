@@ -159,6 +159,29 @@ func (s *Server) Handler() http.Handler {
 		}
 		respond(w, map[string]any{"ok": true}, s.svc.SaveDockParams(r.PathValue("sn"), p))
 	}))
+	mux.HandleFunc("GET /api/devices/{sn}/flight-status", a(func(w http.ResponseWriter, r *http.Request) {
+		st, err := s.svc.FlightStatus(r.PathValue("sn"))
+		respond(w, st, err)
+	}))
+	mux.HandleFunc("POST /api/devices/{sn}/authority", a(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			PayloadIndex string `json:"payload_index"`
+		}
+		_ = decode(r, &in)
+		respond(w, map[string]any{"ok": true}, s.svc.GrabAuthority(r.Context(), s.actor(r), r.PathValue("sn"), in.PayloadIndex))
+	}))
+	mux.HandleFunc("POST /api/devices/{sn}/flyto", a(func(w http.ResponseWriter, r *http.Request) {
+		var in service.TakeoffInput
+		if err := decode(r, &in); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		out, err := s.svc.FlyToPoint(r.Context(), s.actor(r), r.PathValue("sn"), in.Latitude, in.Longitude, in.Height, in.AbsoluteHeight, in.MaxSpeed)
+		respond(w, out, err)
+	}))
+	mux.HandleFunc("POST /api/devices/{sn}/flyto-stop", a(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, map[string]any{"ok": true}, s.svc.FlyToPointStop(r.Context(), s.actor(r), r.PathValue("sn")))
+	}))
 	mux.HandleFunc("POST /api/devices/{sn}/takeoff", a(func(w http.ResponseWriter, r *http.Request) {
 		var in service.TakeoffInput
 		if err := decode(r, &in); err != nil {

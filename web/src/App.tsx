@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { Avatar, Dropdown, Layout, Menu, Spin, theme } from 'antd'
 import {
   ApiOutlined, AlertOutlined, CloudServerOutlined, DashboardOutlined, DatabaseOutlined, LogoutOutlined,
-  NodeIndexOutlined, PictureOutlined, EnvironmentOutlined, TeamOutlined, ScheduleOutlined, SettingOutlined, UserOutlined, VideoCameraOutlined, KeyOutlined, ProfileOutlined,
+  NodeIndexOutlined, PictureOutlined, EnvironmentOutlined, TeamOutlined, RocketOutlined, ScheduleOutlined, SettingOutlined, UserOutlined, VideoCameraOutlined, KeyOutlined, ProfileOutlined,
 } from '@ant-design/icons'
 import { TOKEN_KEY, get } from './api'
 import Login from './pages/Login'
@@ -20,6 +20,7 @@ const McpPage = lazy(() => import('./pages/Mcp'))
 const MapSettings = lazy(() => import('./pages/MapSettings'))
 const Places = lazy(() => import('./pages/Places'))
 const BrokerPage = lazy(() => import('./pages/Broker'))
+const FlightDebug = lazy(() => import('./pages/FlightDebug'))
 const Logs = lazy(() => import('./pages/Logs'))
 import PasswordModal from './components/PasswordModal'
 
@@ -28,6 +29,7 @@ const { Sider, Header, Content } = Layout
 const menu = [
   { key: '/', icon: <DashboardOutlined />, label: '概览' },
   { key: '/devices', icon: <CloudServerOutlined />, label: '设备管理' },
+  { key: '/flight-debug', icon: <RocketOutlined />, label: '飞行调试' },
   { key: '/waylines', icon: <NodeIndexOutlined />, label: '航线管理' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '飞行任务' },
   { key: '/media', icon: <PictureOutlined />, label: '媒体文件' },
@@ -99,6 +101,7 @@ function Shell() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/devices" element={<Devices />} />
+            <Route path="/flight-debug" element={<FlightDebug />} />
             <Route path="/waylines" element={<Waylines />} />
             <Route path="/tasks" element={<Tasks />} />
             <Route path="/media" element={<Media />} />

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -40,6 +42,12 @@ type DockParams struct {
 	MaxWindSpeed float64 `json:"max_wind_speed"`
 	// BlockOnRain: 下雨时禁止起飞。
 	BlockOnRain bool `json:"block_on_rain"`
+	// MaxDistance: 目标点距机场的最大水平距离（米），0 表示不限制。
+	MaxDistance float64 `json:"max_distance"`
+	// MaxHeight: 目标点相对机场的最大高度（米），0 表示不限制。
+	MaxHeight float64 `json:"max_height"`
+	// RequireIdle: 一键起飞前要求机场空闲且飞行器在舱内。
+	RequireIdle bool `json:"require_idle"`
 }
 
 func DefaultDockParams() DockParams {
@@ -47,6 +55,7 @@ func DefaultDockParams() DockParams {
 		SecurityTakeoffHeight: 100, RthAltitude: 100, RthMode: 1, CommanderFlightHeight: 100, CommanderFlightMode: 1,
 		CommanderModeLostAction: 1, RcLostAction: 2, OutOfControlAction: 0, ExitWaylineWhenRcLost: 1, MaxSpeed: 12,
 		WaylinePrecisionType: -1, MinBattery: 30, MaxWindSpeed: 12, BlockOnRain: true,
+		MaxDistance: 5000, MaxHeight: 300, RequireIdle: true,
 	}
 }
 
@@ -67,6 +76,10 @@ func (p DockParams) Validate() error {
 		return errors.New("参数枚举值不合法")
 	case p.MinBattery < 0 || p.MinBattery > 100:
 		return errors.New("最低电量需在 0~100")
+	case p.MaxDistance < 0 || p.MaxHeight < 0 || p.MaxWindSpeed < 0:
+		return errors.New("距离 / 高度 / 风速限制不能为负数")
+	case p.MaxHeight > 0 && p.MaxHeight < p.SecurityTakeoffHeight:
+		return errors.New("最大相对高度不能低于安全起飞高度")
 	}
 	return nil
 }
@@ -98,36 +111,104 @@ func (s *Service) SaveDockParams(ref string, p DockParams) error {
 	return s.St.PutSetting(dockParamsKey(d.SN), p)
 }
 
-// preflight checks dock telemetry against the dock's safety parameters.
-func (s *Service) preflight(dockSN string, p DockParams) error {
+// Check is one item of the pre-flight checklist.
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	Skip   bool   `json:"skip,omitempty"` // not evaluated (no data or disabled)
+}
+
+// Preflight evaluates the dock's telemetry against its safety parameters.
+// forTakeoff adds the "dock idle / aircraft in dock" check.
+func (s *Service) Preflight(dockSN string, p DockParams, forTakeoff bool) []Check {
 	s.mu.RLock()
-	r := s.rt[dockSN]
 	var osd map[string]any
-	if r != nil {
-		osd = r.osd
+	var osdAt int64
+	if r := s.rt[dockSN]; r != nil {
+		osd, osdAt = cloneMap(r.osd), r.osdAt
 	}
 	s.mu.RUnlock()
-	if osd == nil {
-		return nil
+	checks := []Check{}
+	add := func(c Check) { checks = append(checks, c) }
+	if osd == nil || time.Since(time.UnixMilli(osdAt)) > 2*time.Minute {
+		add(Check{Name: "机场遥测", OK: false, Detail: "未收到机场最新 OSD，无法确认状态"})
+		return checks
 	}
-	if p.MaxWindSpeed > 0 {
-		if w, ok := num(osd, "wind_speed"); ok && w > p.MaxWindSpeed {
-			return fmt.Errorf("安全检查未通过：当前风速 %.1fm/s 超过上限 %.1fm/s", w, p.MaxWindSpeed)
-		}
+	add(Check{Name: "机场遥测", OK: true, Detail: "OSD 正常上报"})
+
+	if w, ok := num(osd, "wind_speed"); ok && p.MaxWindSpeed > 0 {
+		add(Check{Name: "风速", OK: w <= p.MaxWindSpeed, Detail: fmt.Sprintf("当前 %.1f m/s，上限 %.1f m/s", w, p.MaxWindSpeed)})
+	} else {
+		add(Check{Name: "风速", OK: true, Skip: true, Detail: "未检查"})
 	}
-	if p.BlockOnRain {
-		if rain, ok := num(osd, "rainfall"); ok && rain > 0 {
-			return errors.New("安全检查未通过：机场检测到降雨")
-		}
+	if rain, ok := num(osd, "rainfall"); ok && p.BlockOnRain {
+		add(Check{Name: "降雨", OK: rain == 0, Detail: map[bool]string{true: "无降雨", false: fmt.Sprintf("降雨等级 %d", int(rain))}[rain == 0]})
+	} else {
+		add(Check{Name: "降雨", OK: true, Skip: true, Detail: "未检查"})
 	}
-	if p.MinBattery > 0 {
-		if cs, ok := osd["drone_charge_state"].(map[string]any); ok {
-			if pct, ok := num(cs, "capacity_percent"); ok && int(pct) < p.MinBattery {
-				return fmt.Errorf("安全检查未通过：飞行器电量 %d%% 低于 %d%%", int(pct), p.MinBattery)
+	if cs, ok := osd["drone_charge_state"].(map[string]any); ok && p.MinBattery > 0 {
+		pct, _ := num(cs, "capacity_percent")
+		add(Check{Name: "飞行器电量", OK: int(pct) >= p.MinBattery, Detail: fmt.Sprintf("%d%%，要求 ≥ %d%%", int(pct), p.MinBattery)})
+	} else {
+		add(Check{Name: "飞行器电量", OK: true, Skip: true, Detail: "未检查"})
+	}
+	if forTakeoff && p.RequireIdle {
+		mode, _ := num(osd, "mode_code")
+		in, _ := num(osd, "drone_in_dock")
+		add(Check{Name: "机场空闲", OK: int(mode) == 0, Detail: "机场状态：" + dockModes[int(mode)]})
+		add(Check{Name: "飞行器在舱", OK: int(in) == 1, Detail: map[bool]string{true: "在舱内", false: "不在舱内"}[int(in) == 1]})
+	}
+	return checks
+}
+
+// preflight returns an error describing the first failed check.
+func (s *Service) preflight(dockSN string, p DockParams) error {
+	return firstFail(s.Preflight(dockSN, p, false), true)
+}
+
+func firstFail(cs []Check, ignoreNoData bool) error {
+	for _, c := range cs {
+		if !c.OK {
+			if ignoreNoData && c.Name == "机场遥测" {
+				continue
 			}
+			return fmt.Errorf("安全检查未通过：%s（%s）", c.Name, c.Detail)
 		}
 	}
 	return nil
+}
+
+// checkTarget enforces the distance / height limits for a target point.
+func (s *Service) checkTarget(dockSN string, p DockParams, lat, lng, rel float64) error {
+	if p.MaxHeight > 0 && rel > p.MaxHeight {
+		return fmt.Errorf("目标高度 %.0f m 超过该机场最大相对高度 %.0f m", rel, p.MaxHeight)
+	}
+	if p.MaxDistance > 0 {
+		s.mu.RLock()
+		var dLat, dLng float64
+		var ok1, ok2 bool
+		if r := s.rt[dockSN]; r != nil {
+			dLat, ok1 = num(r.osd, "latitude")
+			dLng, ok2 = num(r.osd, "longitude")
+		}
+		s.mu.RUnlock()
+		if !ok1 || !ok2 || (dLat == 0 && dLng == 0) {
+			return errors.New("未获取到机场位置，无法校验最大飞行距离")
+		}
+		if d := haversine(dLat, dLng, lat, lng); d > p.MaxDistance {
+			return fmt.Errorf("目标点距机场 %.0f m，超过最大飞行距离 %.0f m", d, p.MaxDistance)
+		}
+	}
+	return nil
+}
+
+func haversine(lat1, lng1, lat2, lng2 float64) float64 {
+	const r = 6371000.0
+	toRad := func(d float64) float64 { return d * math.Pi / 180 }
+	dLat, dLng := toRad(lat2-lat1), toRad(lng2-lng1)
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
+	return 2 * r * math.Asin(math.Sqrt(a))
 }
 
 // dockEllipsoidHeight returns the dock's reported ellipsoid height (osd.height).
@@ -166,6 +247,8 @@ type TakeoffInput struct {
 	// AbsoluteHeight, when > 0, is used as ellipsoid target height directly.
 	AbsoluteHeight float64 `json:"absolute_height,omitempty"`
 	MaxSpeed       int     `json:"max_speed,omitempty"`
+	// Simulate runs a simulated mission (simulate_mission), the aircraft does not really take off (Dock 2/3).
+	Simulate bool `json:"simulate,omitempty"`
 }
 
 // TakeoffToPoint grabs flight authority and sends takeoff_to_point with the dock's safety parameters.
@@ -177,11 +260,16 @@ func (s *Service) TakeoffToPoint(ctx context.Context, a Actor, in TakeoffInput) 
 	if in.Latitude < -90 || in.Latitude > 90 || in.Longitude < -180 || in.Longitude > 180 || (in.Latitude == 0 && in.Longitude == 0) {
 		return nil, errors.New("目标经纬度不合法")
 	}
-	if err := s.preflight(gw, *p); err != nil {
-		return nil, err
+	if !in.Simulate {
+		if err := firstFail(s.Preflight(gw, *p, true), false); err != nil {
+			return nil, err
+		}
 	}
 	target, rel, err := s.targetHeight(gw, *p, in.Height, in.AbsoluteHeight)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkTarget(gw, *p, in.Latitude, in.Longitude, rel); err != nil {
 		return nil, err
 	}
 	speed := p.MaxSpeed
@@ -207,6 +295,16 @@ func (s *Service) TakeoffToPoint(ctx context.Context, a Actor, in TakeoffInput) 
 		"commander_flight_height":    p.CommanderFlightHeight,
 		"max_speed":                  speed,
 	}
+	if in.Simulate {
+		s.mu.RLock()
+		var dLat, dLng float64
+		if r := s.rt[gw]; r != nil {
+			dLat, _ = num(r.osd, "latitude")
+			dLng, _ = num(r.osd, "longitude")
+		}
+		s.mu.RUnlock()
+		data["simulate_mission"] = map[string]any{"is_enable": 1, "latitude": dLat, "longitude": dLng}
+	}
 	if _, err := s.CallService(ctx, a, gw, "takeoff_to_point", data); err != nil {
 		return nil, err
 	}
@@ -216,6 +314,9 @@ func (s *Service) TakeoffToPoint(ctx context.Context, a Actor, in TakeoffInput) 
 
 func (s *Service) targetHeight(gw string, p DockParams, rel, abs float64) (float64, float64, error) {
 	if abs > 0 {
+		if base, ok := s.dockEllipsoidHeight(gw); ok {
+			return abs, abs - base, nil
+		}
 		return abs, 0, nil
 	}
 	if rel <= 0 {
@@ -238,8 +339,11 @@ func (s *Service) FlyToPoint(ctx context.Context, a Actor, dockRef string, lat, 
 	if err != nil {
 		return nil, err
 	}
-	target, _, err := s.targetHeight(gw, *p, height, absHeight)
+	target, rel, err := s.targetHeight(gw, *p, height, absHeight)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkTarget(gw, *p, lat, lng, rel); err != nil {
 		return nil, err
 	}
 	if speed <= 0 {
@@ -261,4 +365,47 @@ func (s *Service) FlyToPointStop(ctx context.Context, a Actor, dockRef string) e
 	}
 	_, err = s.CallService(ctx, a, gw, "fly_to_point_stop", map[string]any{})
 	return err
+}
+
+// GrabAuthority grabs flight (or payload) control authority for the dock's aircraft.
+func (s *Service) GrabAuthority(ctx context.Context, a Actor, dockRef string, payloadIndex string) error {
+	gw, _, err := s.dockOf(dockRef)
+	if err != nil {
+		return err
+	}
+	if payloadIndex != "" {
+		_, err = s.CallService(ctx, a, gw, "payload_authority_grab", map[string]any{"payload_index": payloadIndex})
+		return err
+	}
+	_, err = s.CallService(ctx, a, gw, "flight_authority_grab", map[string]any{})
+	return err
+}
+
+// FlightStatus is the combined view used by the flight debug page.
+type FlightStatus struct {
+	Dock      *DeviceView `json:"dock"`
+	Drone     *DeviceView `json:"drone,omitempty"`
+	Params    DockParams  `json:"params"`
+	Preflight []Check     `json:"preflight"`
+	Events    []Event     `json:"events"`
+}
+
+func (s *Service) FlightStatus(ref string) (*FlightStatus, error) {
+	gw, p, err := s.dockOf(ref)
+	if err != nil {
+		return nil, err
+	}
+	dock, err := s.GetDevice(gw, false)
+	if err != nil {
+		return nil, err
+	}
+	out := &FlightStatus{Dock: dock, Params: *p, Preflight: s.Preflight(gw, *p, true), Events: s.RecentEvents(gw, "", 30)}
+	devs, _ := s.St.ListDevices()
+	for _, d := range devs {
+		if d.GatewaySN == gw && d.SN != gw && d.Domain == dji.DomainDrone {
+			out.Drone = s.view(d, false)
+			break
+		}
+	}
+	return out, nil
 }
