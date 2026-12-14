@@ -19,6 +19,8 @@ type Platform struct {
 	DeviceBindingCode string `json:"device_binding_code"`
 	// AutoBind accepts any dock that asks to join the organization.
 	AutoBind bool `json:"auto_bind"`
+	// StrictOrganization requires the organization ID entered on the dock to equal WorkspaceID.
+	StrictOrganization bool `json:"strict_organization"`
 	// PublicBaseURL is the externally reachable URL of this service (used for wayline download links).
 	PublicBaseURL string `json:"public_base_url"`
 }

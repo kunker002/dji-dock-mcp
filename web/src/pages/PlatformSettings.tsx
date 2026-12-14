@@ -55,7 +55,8 @@ export default function PlatformSettings() {
             <Col xs={24} md={12}><Form.Item name="organization_name" label="组织名称"><Input /></Form.Item></Col>
             <Col xs={24} md={8}><Form.Item name="ntp_server_host" label="NTP 服务器"><Input /></Form.Item></Col>
             <Col xs={24} md={8}><Form.Item name="device_binding_code" label="设备绑定码（可选）" extra="留空则不校验"><Input /></Form.Item></Col>
-            <Col xs={24} md={8}><Form.Item name="auto_bind" label="自动接受设备绑定" valuePropName="checked"><Switch /></Form.Item></Col>
+            <Col xs={24} md={4}><Form.Item name="auto_bind" label="自动接受设备绑定" valuePropName="checked"><Switch /></Form.Item></Col>
+            <Col xs={24} md={4}><Form.Item name="strict_organization" label="严格校验组织 ID" valuePropName="checked" tooltip="开启后机场填写的组织 ID 必须与上面一致；关闭时只校验绑定码（若配置）"><Switch /></Form.Item></Col>
             <Col span={24}><Form.Item name="public_base_url" label="平台对外地址" extra="设备下载航线文件、MCP 客户端访问时使用，如 http://192.168.1.10:8080"><Input className="mono" /></Form.Item></Col>
           </Row>
         </Form>

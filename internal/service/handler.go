@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/kunker002/dji-dock-mcp/internal/dji"
+	"github.com/kunker002/dji-dock-mcp/internal/settings"
 	"github.com/kunker002/dji-dock-mcp/internal/store"
 )
 
@@ -277,8 +279,8 @@ func (s *Service) onRequest(gw string, msg *dji.Message) {
 			OrganizationID    string `json:"organization_id"`
 		}
 		_ = json.Unmarshal(msg.Data, &d)
-		if d.OrganizationID != cfg.Platform.WorkspaceID ||
-			(cfg.Platform.DeviceBindingCode != "" && d.DeviceBindingCode != cfg.Platform.DeviceBindingCode) {
+		if ok, reason := orgAccepted(cfg.Platform, d.OrganizationID, d.DeviceBindingCode); !ok {
+			s.rejectBind(gw, "airport_organization_get", reason)
 			reply(210231, map[string]any{})
 			return
 		}
@@ -297,9 +299,12 @@ func (s *Service) onRequest(gw string, msg *dji.Message) {
 		_ = json.Unmarshal(msg.Data, &d)
 		errs := []map[string]any{}
 		for _, b := range d.BindDevices {
-			ok := cfg.Platform.AutoBind && b.OrganizationID == cfg.Platform.WorkspaceID &&
-				(cfg.Platform.DeviceBindingCode == "" || b.DeviceBindingCode == cfg.Platform.DeviceBindingCode)
+			ok, reason := orgAccepted(cfg.Platform, b.OrganizationID, b.DeviceBindingCode)
+			if ok && !cfg.Platform.AutoBind {
+				ok, reason = false, "后台关闭了「自动接受设备绑定」"
+			}
 			if !ok {
+				s.rejectBind(b.SN, "airport_organization_bind", reason)
 				errs = append(errs, map[string]any{"sn": b.SN, "err_code": 210231})
 				continue
 			}
@@ -340,4 +345,27 @@ func (s *Service) onRequest(gw string, msg *dji.Message) {
 			s.Log.Debug("unhandled request", "method", msg.Method, "sn", gw)
 		}
 	}
+}
+
+// orgAccepted decides whether a dock may join the organization.
+//
+// The binding code (if configured) is the real secret. The organization ID entered in Pilot 2 must match the
+// configured workspace ID only when StrictOrganization is on, or when no binding code is configured and
+// auto-bind is off. Comparison ignores case and surrounding spaces.
+func orgAccepted(p settings.Platform, orgID, code string) (bool, string) {
+	eq := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
+	if p.DeviceBindingCode != "" && !eq(code, p.DeviceBindingCode) {
+		return false, fmt.Sprintf("绑定码不匹配（设备填写 %q）", code)
+	}
+	needOrg := p.StrictOrganization || (p.DeviceBindingCode == "" && !p.AutoBind)
+	if needOrg && !eq(orgID, p.WorkspaceID) {
+		return false, fmt.Sprintf("组织 ID 不匹配（设备填写 %q，平台配置 %q）", orgID, p.WorkspaceID)
+	}
+	return true, ""
+}
+
+func (s *Service) rejectBind(sn, method, reason string) {
+	s.Log.Warn("dock bind rejected", "sn", sn, "method", method, "reason", reason)
+	s.pushEvent(Event{Time: time.Now().UnixMilli(), GatewaySN: sn, Topic: "platform", Method: method + "_rejected",
+		Data: mustJSON(map[string]any{"reason": reason})})
 }
