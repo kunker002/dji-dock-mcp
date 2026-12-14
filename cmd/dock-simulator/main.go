@@ -45,6 +45,9 @@ type sim struct {
 	flying  bool
 	flight  string
 	pending map[string]chan msg
+	// camera / gimbal state of payload 89-0-0
+	camMode, recording int
+	zoom, pitch, yaw   float64
 }
 
 func (s *sim) pub(topic, method string, data any, needReply bool) string {
@@ -113,6 +116,34 @@ func (s *sim) onServices(_ mqtt.Client, m mqtt.Message) {
 		s.flying = false
 	case req.Method == "takeoff_to_point":
 		s.flying, s.inDock, s.mode = true, 0, 4
+	case strings.HasPrefix(req.Method, "camera_") || req.Method == "gimbal_reset":
+		var d map[string]any
+		_ = json.Unmarshal(req.Data, &d)
+		f := func(k string) float64 { v, _ := d[k].(float64); return v }
+		switch req.Method {
+		case "gimbal_reset":
+			switch int(f("reset_mode")) {
+			case 0:
+				s.pitch, s.yaw = 0, 0
+			case 1:
+				s.pitch, s.yaw = -90, 0
+			case 2:
+				s.yaw = 0
+			case 3:
+				s.pitch = -90
+			}
+		case "camera_aim":
+			s.yaw += (f("x") - 0.5) * 80
+			s.pitch = math.Max(-90, math.Min(30, s.pitch-(f("y")-0.5)*60))
+		case "camera_mode_switch":
+			s.camMode = int(f("camera_mode"))
+		case "camera_recording_start":
+			s.recording = 1
+		case "camera_recording_stop":
+			s.recording = 0
+		case "camera_focal_length_set":
+			s.zoom = f("zoom_factor")
+		}
 	}
 	s.mu.Unlock()
 	s.reply("thing/product/"+*dockSN+"/services_reply", req, map[string]any{"result": result, "output": map[string]any{"status": "ok"}})
@@ -153,7 +184,7 @@ func (s *sim) fly(flightID string) {
 
 func main() {
 	flag.Parse()
-	s := &sim{inDock: 1, pending: map[string]chan msg{}}
+	s := &sim{inDock: 1, pending: map[string]chan msg{}, zoom: 2}
 	opts := mqtt.NewClientOptions().AddBroker(*broker).SetClientID("sim-" + *dockSN).SetUsername(*user).SetPassword(*pass).SetAutoReconnect(true)
 	opts.OnConnect = func(c mqtt.Client) {
 		c.Subscribe("thing/product/"+*dockSN+"/services", 1, s.onServices)
@@ -237,6 +268,8 @@ func main() {
 		s.pub("thing/product/"+*droneSN+"/osd", "", map[string]any{
 			"mode_code": dm, "latitude": lat, "longitude": lng, "height": h, "elevation": h, "horizontal_speed": map[bool]float64{true: 8, false: 0}[flying],
 			"battery": map[string]any{"capacity_percent": 92, "remain_flight_time": 1800},
+			"cameras": []map[string]any{{"payload_index": "89-0-0", "camera_mode": s.camMode, "recording_state": s.recording, "zoom_factor": s.zoom}},
+			"89-0-0":  map[string]any{"gimbal_pitch": s.pitch, "gimbal_yaw": s.yaw, "gimbal_roll": 0, "payload_index": "89-0-0"},
 		}, false)
 		if int(t)%60 == 0 {
 			fmt.Println("simulator alive", time.Now().Format(time.TimeOnly))

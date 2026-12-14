@@ -199,6 +199,29 @@ type takeoffIn struct {
 	Simulate       bool    `json:"simulate,omitempty" jsonschema:"模拟飞行（simulate_mission），飞行器不会真正起飞，用于调试（Dock 2/3）"`
 }
 
+type cameraIn struct {
+	DockSN       string  `json:"dock_sn" jsonschema:"机场 SN 或别名"`
+	Action       string  `json:"action" jsonschema:"grab 抢夺负载控制权 | gimbal_reset 云台复位 | nudge 云台微调 | aim 对准画面点 | look_at 对准经纬度 | mode 切换模式 | photo 拍照 | photo_stop 停止拍照 | recording_start 开始录像 | recording_stop 停止录像 | zoom 变焦 | split 分屏"`
+	PayloadIndex string  `json:"payload_index,omitempty" jsonschema:"负载编号 {type}-{sub_type}-{gimbal_index}，如 89-0-0；不填取飞行器第一个相机"`
+	GrabFirst    bool    `json:"grab_authority,omitempty" jsonschema:"执行前先抢夺负载控制权（payload_authority_grab）"`
+	ResetMode    string  `json:"reset_mode,omitempty" jsonschema:"gimbal_reset：recenter 回中 | down 镜头向下 | yaw_recenter 偏航回中 | pitch_down 俯仰向下"`
+	CameraType   string  `json:"camera_type,omitempty" jsonschema:"镜头：wide 广角 | zoom 变焦 | ir 红外；aim/nudge 默认 wide，zoom 默认 zoom"`
+	Locked       bool    `json:"locked,omitempty" jsonschema:"aim/look_at：锁定机头与云台相对关系"`
+	X            float64 `json:"x,omitempty" jsonschema:"aim：画面横坐标 0~1（0.5 为中心）"`
+	Y            float64 `json:"y,omitempty" jsonschema:"aim：画面纵坐标 0~1（0.5 为中心）"`
+	Direction    string  `json:"direction,omitempty" jsonschema:"nudge：up 上 | down 下 | left 左 | right 右"`
+	Step         float64 `json:"step,omitempty" jsonschema:"nudge：偏移比例 0.05~0.5，默认 0.2"`
+	Mode         string  `json:"mode,omitempty" jsonschema:"mode：photo 拍照 | video 录像 | low_light 智能低光 | panorama 全景"`
+	ZoomFactor   float64 `json:"zoom_factor,omitempty" jsonschema:"zoom：变焦倍数，变焦镜头 2~200，红外 2~20"`
+	Enable       bool    `json:"enable,omitempty" jsonschema:"split：是否开启分屏"`
+	Place        string  `json:"place,omitempty" jsonschema:"look_at：目标地名（高德解析），与经纬度二选一"`
+	City         string  `json:"city,omitempty" jsonschema:"look_at：地名所在城市"`
+	Latitude     float64 `json:"latitude,omitempty" jsonschema:"look_at：目标纬度 WGS-84"`
+	Longitude    float64 `json:"longitude,omitempty" jsonschema:"look_at：目标经度 WGS-84"`
+	Height       float64 `json:"height,omitempty" jsonschema:"look_at：目标高度，相对机场（米），默认 0"`
+	AbsHeight    float64 `json:"absolute_height,omitempty" jsonschema:"look_at：目标椭球高（米），填写后忽略 height"`
+}
+
 type searchIn struct {
 	Keyword string `json:"keyword" jsonschema:"地名 / POI 关键字，如 深圳湾公园"`
 	City    string `json:"city,omitempty" jsonschema:"城市名或 adcode，可选"`
@@ -440,6 +463,32 @@ func (s *Server) register() {
 				return nil, err
 			}
 			return map[string]any{"ok": true}, svc.FlyToPointStop(ctx, actorFrom(ctx), in.DockSN)
+		})
+
+	add(s, "get_payloads", "飞行器相机负载", "列出机场所挂飞行器的相机负载（payload_index）及其状态：相机模式、录像状态、变焦倍数、云台俯仰/偏航角。", true,
+		func(ctx context.Context, in dockRefIn) (any, error) {
+			ps, err := svc.Payloads(in.DockSN)
+			return map[string]any{"payloads": ps}, err
+		})
+
+	add(s, "camera_control", "云台与相机控制", "控制飞行器云台和相机：镜头回中/向下（gimbal_reset）、上下左右微调、对准画面点（camera_aim）、对准经纬度或地名（camera_look_at）、拍照、录像、切换模式、变焦、分屏。需要飞行器在空中，且平台持有负载控制权（可设 grab_authority=true 先抢夺）。", false,
+		func(ctx context.Context, in cameraIn) (any, error) {
+			if err := s.requireControl(); err != nil {
+				return nil, err
+			}
+			if in.Action == "look_at" && in.Place != "" && in.Latitude == 0 && in.Longitude == 0 {
+				p, err := svc.LocatePlace(ctx, in.Place, in.City)
+				if err != nil {
+					return nil, err
+				}
+				in.Latitude, in.Longitude = p.Latitude, p.Longitude
+			}
+			return svc.CameraControl(ctx, actorFrom(ctx), in.DockSN, service.CameraInput{
+				Action: in.Action, PayloadIndex: in.PayloadIndex, GrabFirst: in.GrabFirst, ResetMode: in.ResetMode,
+				CameraType: in.CameraType, Locked: in.Locked, X: in.X, Y: in.Y, Direction: in.Direction, Step: in.Step,
+				Mode: in.Mode, ZoomFactor: in.ZoomFactor, Enable: in.Enable, Latitude: in.Latitude, Longitude: in.Longitude,
+				Height: in.Height, AbsHeight: in.AbsHeight,
+			})
 		})
 
 	add(s, "search_place", "地名搜索", "通过高德地图搜索地名/POI，返回名称、地址以及 WGS-84（用于无人机）和 GCJ-02（用于高德地图）坐标。", true,

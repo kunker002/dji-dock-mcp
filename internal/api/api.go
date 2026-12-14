@@ -179,6 +179,19 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.svc.FlyToPoint(r.Context(), s.actor(r), r.PathValue("sn"), in.Latitude, in.Longitude, in.Height, in.AbsoluteHeight, in.MaxSpeed)
 		respond(w, out, err)
 	}))
+	mux.HandleFunc("GET /api/devices/{sn}/payloads", a(func(w http.ResponseWriter, r *http.Request) {
+		ps, err := s.svc.Payloads(r.PathValue("sn"))
+		respond(w, ps, err)
+	}))
+	mux.HandleFunc("POST /api/devices/{sn}/camera", a(func(w http.ResponseWriter, r *http.Request) {
+		var in service.CameraInput
+		if err := decode(r, &in); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		out, err := s.svc.CameraControl(r.Context(), s.actor(r), r.PathValue("sn"), in)
+		respond(w, out, err)
+	}))
 	mux.HandleFunc("POST /api/devices/{sn}/flyto-stop", a(func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"ok": true}, s.svc.FlyToPointStop(r.Context(), s.actor(r), r.PathValue("sn")))
 	}))

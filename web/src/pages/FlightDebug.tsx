@@ -8,6 +8,7 @@ import { get, post, type Device } from '../api'
 import { usePoll } from '../hooks'
 import { fmtTime } from '../util'
 import DockParams from '../components/DockParams'
+import GimbalPanel from '../components/GimbalPanel'
 
 interface Check { name: string; ok: boolean; detail: string; skip?: boolean }
 interface Status {
@@ -189,6 +190,8 @@ export default function FlightDebug() {
                 </Space>
               </Space>
             </Card>
+
+            <GimbalPanel sn={sn} target={lat != null && lng != null ? { latitude: lat, longitude: lng } : undefined} />
 
             <Card title="最近事件" size="small" style={{ marginTop: 16 }}>
               <Table size="small" rowKey={(r) => `${r.time}-${r.method}`} dataSource={st?.events || []} pagination={{ pageSize: 8 }}
