@@ -220,9 +220,9 @@ func main() {
 		s.pub("thing/product/"+*dockSN+"/osd", "", map[string]any{
 			"mode_code": mode, "cover_state": cover, "drone_in_dock": inDock, "latitude": 22.5797, "longitude": 113.9423, "height": 32.1,
 			"environment_temperature": 24.5, "temperature": 26.1, "humidity": 60, "rainfall": 0, "wind_speed": 2.3,
-			"network_state": map[string]any{"type": 2, "quality": 4, "rate": 12000},
+			"network_state":      map[string]any{"type": 2, "quality": 4, "rate": 12000},
 			"drone_charge_state": map[string]any{"state": 0, "capacity_percent": 96},
-			"sub_device": map[string]any{"device_sn": *droneSN, "device_model_key": "0-91-0", "device_online_status": 1, "device_paired": 1},
+			"sub_device":         map[string]any{"device_sn": *droneSN, "device_model_key": "0-91-0", "device_online_status": 1, "device_paired": 1},
 		}, false)
 		dm := 0
 		h := 0.0
