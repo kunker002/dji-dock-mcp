@@ -101,11 +101,11 @@ type listDevicesIn struct {
 }
 
 type snIn struct {
-	SN string `json:"sn" jsonschema:"设备序列号 (机场或飞行器 SN)"`
+	SN string `json:"sn" jsonschema:"设备 SN 或别名（机场或飞行器）"`
 }
 
 type getDeviceIn struct {
-	SN         string `json:"sn" jsonschema:"设备序列号"`
+	SN         string `json:"sn" jsonschema:"设备 SN 或别名"`
 	IncludeRaw bool   `json:"include_raw,omitempty" jsonschema:"是否返回完整 OSD/state 原始数据"`
 }
 
@@ -133,25 +133,25 @@ type lensIn struct {
 }
 
 type dockControlIn struct {
-	DockSN string         `json:"dock_sn" jsonschema:"机场 SN"`
+	DockSN string         `json:"dock_sn" jsonschema:"机场 SN 或别名"`
 	Action string         `json:"action" jsonschema:"指令，见工具描述中的列表"`
 	Data   map[string]any `json:"data,omitempty" jsonschema:"可选的指令参数"`
 }
 
 type createTaskIn struct {
-	DockSN               string `json:"dock_sn" jsonschema:"机场 SN"`
+	DockSN               string `json:"dock_sn" jsonschema:"机场 SN 或别名"`
 	WaylineID            string `json:"wayline_id" jsonschema:"航线 ID（list_waylines 获取）"`
 	Name                 string `json:"name,omitempty" jsonschema:"任务名称"`
 	TaskType             int    `json:"task_type,omitempty" jsonschema:"0 立即执行(默认)，1 定时执行"`
 	ExecuteTime          int64  `json:"execute_time,omitempty" jsonschema:"定时任务执行时间，Unix 毫秒时间戳"`
-	RthAltitude          int    `json:"rth_altitude,omitempty" jsonschema:"返航高度(米)，默认 100"`
-	OutOfControlAction   int    `json:"out_of_control_action,omitempty" jsonschema:"失控动作 0返航 1悬停 2降落，默认 0"`
-	RthMode              *int   `json:"rth_mode,omitempty" jsonschema:"返航模式 0智能高度 1设定高度（可选）"`
+	RthAltitude          int    `json:"rth_altitude,omitempty" jsonschema:"返航高度(米)，默认取机场安全参数"`
+	OutOfControlAction   *int   `json:"out_of_control_action,omitempty" jsonschema:"失控动作 0返航 1悬停 2降落，默认取机场安全参数"`
+	RthMode              *int   `json:"rth_mode,omitempty" jsonschema:"返航模式 0智能高度 1设定高度，默认取机场安全参数"`
 	WaylinePrecisionType *int   `json:"wayline_precision_type,omitempty" jsonschema:"航线精度 0 GNSS 1 高精度RTK（可选）"`
 }
 
 type flightControlIn struct {
-	DockSN    string   `json:"dock_sn" jsonschema:"机场 SN"`
+	DockSN    string   `json:"dock_sn" jsonschema:"机场 SN 或别名"`
 	Action    string   `json:"action" jsonschema:"pause | recovery | undo | return_home | return_home_cancel"`
 	FlightIDs []string `json:"flight_ids,omitempty" jsonschema:"undo 时要取消的任务 ID 列表"`
 }
@@ -181,6 +181,37 @@ type eventsIn struct {
 	GatewaySN string `json:"gateway_sn,omitempty" jsonschema:"按网关 SN 过滤"`
 	Method    string `json:"method,omitempty" jsonschema:"按事件 method 过滤，如 flighttask_progress, cover_open"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"返回条数，默认 30"`
+}
+
+type dockRefIn struct {
+	DockSN string `json:"dock_sn" jsonschema:"机场 SN 或别名"`
+}
+
+type takeoffIn struct {
+	DockSN         string  `json:"dock_sn" jsonschema:"机场 SN 或别名"`
+	Place          string  `json:"place,omitempty" jsonschema:"目标地名（通过高德解析为坐标），与经纬度二选一"`
+	City           string  `json:"city,omitempty" jsonschema:"地名所在城市，提高解析准确度"`
+	Latitude       float64 `json:"latitude,omitempty" jsonschema:"目标纬度 WGS-84"`
+	Longitude      float64 `json:"longitude,omitempty" jsonschema:"目标经度 WGS-84"`
+	Height         float64 `json:"height,omitempty" jsonschema:"目标高度，相对机场（米），默认取机场的指点飞行高度"`
+	AbsoluteHeight float64 `json:"absolute_height,omitempty" jsonschema:"目标椭球高（米），填写后忽略 height"`
+	MaxSpeed       int     `json:"max_speed,omitempty" jsonschema:"最大速度 m/s 1~15，默认取机场安全参数"`
+}
+
+type searchIn struct {
+	Keyword string `json:"keyword" jsonschema:"地名 / POI 关键字，如 深圳湾公园"`
+	City    string `json:"city,omitempty" jsonschema:"城市名或 adcode，可选"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"返回条数，默认 10，最多 25"`
+}
+
+type geocodeIn struct {
+	Address string `json:"address" jsonschema:"结构化地址，如 北京市朝阳区阜通东大街6号"`
+	City    string `json:"city,omitempty" jsonschema:"城市，可选"`
+}
+
+type regeoIn struct {
+	Latitude  float64 `json:"latitude" jsonschema:"纬度 WGS-84"`
+	Longitude float64 `json:"longitude" jsonschema:"经度 WGS-84"`
 }
 
 type rawIn struct {
@@ -331,10 +362,10 @@ func (s *Server) register() {
 	add(s, "get_platform_info", "平台信息", "查看平台状态：MQTT 连接、工作空间、直播推流/播放模板、OSS 存储（不含密钥）。", true,
 		func(ctx context.Context, _ empty) (any, error) {
 			cfg := svc.Settings.Get()
-			st, lastErr, broker := svc.GW.Status()
+			st, _, _ := svc.Hub.Summary()
 			return map[string]any{
 				"version": s.version,
-				"mqtt":    map[string]any{"status": st, "error": lastErr, "broker": broker},
+				"mqtt":    map[string]any{"status": st, "brokers": svc.Hub.Statuses()},
 				"workspace": map[string]any{
 					"workspace_id": cfg.Platform.WorkspaceID, "organization_name": cfg.Platform.OrganizationName,
 				},
@@ -347,7 +378,81 @@ func (s *Server) register() {
 					"region": cfg.OSS.Region, "object_key_prefix": cfg.OSS.ObjectKeyPrefix, "public_url": cfg.OSS.PublicURL,
 				},
 				"control_enabled": cfg.MCP.AllowControl,
+				"amap_enabled":    cfg.Map.AmapKey != "",
 			}, nil
+		})
+
+	add(s, "get_dock_safety_params", "机场安全参数", "查看机场的安全起飞参数（安全起飞高度、返航高度、指点飞行高度、失控动作、最大速度、风速/电量/降雨起飞限制等），航线任务和一键起飞会使用这些参数。", true,
+		func(ctx context.Context, in dockRefIn) (any, error) { return svc.GetDockParams(in.DockSN) })
+
+	add(s, "takeoff_to_point", "一键起飞到目标点", "让机场内飞行器按该机场的安全起飞参数起飞并飞往目标点（先抢夺飞行控制权，再下发 takeoff_to_point）。目标可直接给 WGS-84 经纬度，或给地名由高德解析。起飞前会按机场安全参数检查风速、降雨、电量。", false,
+		func(ctx context.Context, in takeoffIn) (any, error) {
+			if err := s.requireControl(); err != nil {
+				return nil, err
+			}
+			var place any
+			if in.Latitude == 0 && in.Longitude == 0 {
+				if in.Place == "" {
+					return nil, errors.New("请提供 latitude/longitude 或 place")
+				}
+				p, err := svc.LocatePlace(ctx, in.Place, in.City)
+				if err != nil {
+					return nil, err
+				}
+				in.Latitude, in.Longitude, place = p.Latitude, p.Longitude, p
+			}
+			out, err := svc.TakeoffToPoint(ctx, actorFrom(ctx), service.TakeoffInput{DockSN: in.DockSN, Latitude: in.Latitude, Longitude: in.Longitude,
+				Height: in.Height, AbsoluteHeight: in.AbsoluteHeight, MaxSpeed: in.MaxSpeed})
+			if err != nil {
+				return nil, err
+			}
+			if place != nil {
+				out["place"] = place
+			}
+			return out, nil
+		})
+
+	add(s, "fly_to_point", "指点飞行", "让已在空中的飞行器飞往目标点（fly_to_point，需已获得飞行控制权，通常在 takeoff_to_point 之后使用）。支持经纬度或地名。", false,
+		func(ctx context.Context, in takeoffIn) (any, error) {
+			if err := s.requireControl(); err != nil {
+				return nil, err
+			}
+			if in.Latitude == 0 && in.Longitude == 0 {
+				if in.Place == "" {
+					return nil, errors.New("请提供 latitude/longitude 或 place")
+				}
+				p, err := svc.LocatePlace(ctx, in.Place, in.City)
+				if err != nil {
+					return nil, err
+				}
+				in.Latitude, in.Longitude = p.Latitude, p.Longitude
+			}
+			return svc.FlyToPoint(ctx, actorFrom(ctx), in.DockSN, in.Latitude, in.Longitude, in.Height, in.AbsoluteHeight, in.MaxSpeed)
+		})
+
+	add(s, "fly_to_point_stop", "停止指点飞行", "停止当前指点飞行（fly_to_point_stop），飞行器悬停。", false,
+		func(ctx context.Context, in dockRefIn) (any, error) {
+			if err := s.requireControl(); err != nil {
+				return nil, err
+			}
+			return map[string]any{"ok": true}, svc.FlyToPointStop(ctx, actorFrom(ctx), in.DockSN)
+		})
+
+	add(s, "search_place", "地名搜索", "通过高德地图搜索地名/POI，返回名称、地址以及 WGS-84（用于无人机）和 GCJ-02（用于高德地图）坐标。", true,
+		func(ctx context.Context, in searchIn) (any, error) {
+			r, err := svc.SearchPlace(ctx, in.Keyword, in.City, in.Limit)
+			return map[string]any{"places": r}, err
+		})
+
+	add(s, "geocode", "地名转经纬度", "把地址/地名解析为经纬度（高德地理编码），返回 WGS-84 与 GCJ-02 坐标。", true,
+		func(ctx context.Context, in geocodeIn) (any, error) {
+			r, err := svc.Geocode(ctx, in.Address, in.City)
+			return map[string]any{"results": r}, err
+		})
+
+	add(s, "reverse_geocode", "经纬度转地址", "把 WGS-84 经纬度解析为地址（高德逆地理编码）。", true,
+		func(ctx context.Context, in regeoIn) (any, error) {
+			return svc.ReverseGeocode(ctx, in.Latitude, in.Longitude)
 		})
 
 	add(s, "send_service_command", "发送原始指令", "向网关发送任意上云 API services 指令并等待 services_reply（需后台开启 allow_raw_command）。", false,

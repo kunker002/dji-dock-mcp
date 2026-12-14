@@ -1,11 +1,11 @@
-import { Alert, Card, Col, Descriptions, Row, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Card, Col, Descriptions, Row, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { usePoll } from '../hooks'
 import type { FlightTask } from '../api'
 import { fmtTime, taskStatus } from '../util'
 
 interface Overview {
   version: string
-  mqtt: { status: string; error: string; broker: string }
+  mqtt: { status: string; connected: number; total: number; brokers: { id: string; name: string; broker_url: string; status: string; error: string }[] }
   counts: Record<string, number>
   lives: number
   tasks: FlightTask[]
@@ -23,7 +23,7 @@ export default function Dashboard() {
       <div className="page-header"><h2>概览</h2></div>
       {data && data.mqtt.status !== 'connected' && (
         <Alert style={{ marginBottom: 16 }} type="warning" showIcon
-          message={`MQTT 未连接（${data.mqtt.status}）`} description={data.mqtt.error || '请到「系统配置 → 平台与 MQTT」检查 Broker 地址和账号'} />
+          message={`MQTT 已连接 ${data.mqtt.connected}/${data.mqtt.total}`} description={data.mqtt.brokers.filter((b) => b.status !== 'connected').map((b) => `${b.name}: ${b.status} ${b.error}`).join('；') || '请到「系统配置 → 平台与 MQTT」检查 Broker 配置'} />
       )}
       <Row gutter={16}>
         <Col xs={12} md={6}><Card><Statistic title="机场 在线/总数" value={c.dock_online || 0} suffix={`/ ${c.dock_total || 0}`} /></Card></Col>
@@ -37,8 +37,11 @@ export default function Dashboard() {
             <Descriptions column={1} size="small">
               <Descriptions.Item label="版本">{data?.version}</Descriptions.Item>
               <Descriptions.Item label="MQTT">
-                <Tag color={mqttColor[data?.mqtt.status || 'disconnected']}>{data?.mqtt.status}</Tag>
-                <span className="mono">{data?.mqtt.broker}</span>
+                <Space direction="vertical" size={2}>
+                  {data?.mqtt.brokers.map((b) => (
+                    <span key={b.id}><Tag color={mqttColor[b.status] || 'default'}>{b.status}</Tag>{b.name} <span className="mono">{b.broker_url}</span></span>
+                  ))}
+                </Space>
               </Descriptions.Item>
               <Descriptions.Item label="内置 Broker">
                 {data?.runtime?.embedded_broker ? <Tag color="blue">启用 {data.runtime.embedded_broker_addr}</Tag> : <Tag>未启用</Tag>}

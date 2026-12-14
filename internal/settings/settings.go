@@ -23,12 +23,28 @@ type Platform struct {
 	PublicBaseURL string `json:"public_base_url"`
 }
 
-// MQTT: connection used by the platform to talk with devices.
-type MQTT struct {
+// MQTTBroker is one MQTT broker the platform connects to. Several brokers can be connected at the same time,
+// e.g. one per site; commands are routed to the broker the dock is attached to.
+type MQTTBroker struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Enabled   bool   `json:"enabled"`
 	BrokerURL string `json:"broker_url"` // tcp://host:1883, ssl://host:8883, ws://host:8083/mqtt
 	Username  string `json:"username"`
 	Password  string `json:"password"`
 	ClientID  string `json:"client_id"`
+}
+
+// MQTT: connections used by the platform to talk with devices.
+type MQTT struct {
+	Brokers []MQTTBroker `json:"brokers"`
+
+	// Legacy single-broker fields (migrated into Brokers on load).
+	BrokerURL string `json:"broker_url,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Password  string `json:"password,omitempty"`
+	ClientID  string `json:"client_id,omitempty"`
+
 	// DeviceUsername / DevicePassword are the credentials docks use on the embedded broker.
 	DeviceUsername string `json:"device_username"`
 	DevicePassword string `json:"device_password"`
@@ -90,12 +106,21 @@ type MCP struct {
 	AllowRawCommand bool `json:"allow_raw_command"`
 }
 
+// Map: Amap (高德) web service, used for place search and geocoding.
+type Map struct {
+	AmapKey string `json:"amap_key"` // Web 服务 Key
+	// AmapSecret is the optional digital signature secret (数字签名私钥).
+	AmapSecret  string `json:"amap_secret"`
+	DefaultCity string `json:"default_city"`
+}
+
 type All struct {
 	Platform Platform `json:"platform"`
 	MQTT     MQTT     `json:"mqtt"`
 	Live     Live     `json:"live"`
 	OSS      OSS      `json:"oss"`
 	MCP      MCP      `json:"mcp"`
+	Map      Map      `json:"map"`
 }
 
 func Defaults() All {
@@ -108,8 +133,10 @@ func Defaults() All {
 			PublicBaseURL:    "http://127.0.0.1:8080",
 		},
 		MQTT: MQTT{
-			BrokerURL:         "tcp://127.0.0.1:1883",
-			ClientID:          "dji-dock-mcp",
+			Brokers: []MQTTBroker{{
+				ID: "default", Name: "默认 Broker", Enabled: true,
+				BrokerURL: "tcp://127.0.0.1:1883", ClientID: "dji-dock-mcp",
+			}},
 			DeviceUsername:    "dock",
 			DevicePassword:    "dock123456",
 			ServiceTimeoutSec: 30,
@@ -153,7 +180,8 @@ func NewManager(st *store.Store) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !found {
+	migrated := migrate(&m.cur)
+	if !found || migrated {
 		if err := st.PutSetting(key, m.cur); err != nil {
 			return nil, err
 		}
@@ -198,4 +226,20 @@ func (m *Manager) UpdateE(fn func(a *All) error) (All, error) {
 		l(old, next)
 	}
 	return next, nil
+}
+
+// migrate upgrades settings saved by older versions. Returns true when something changed.
+func migrate(a *All) bool {
+	changed := false
+	if a.MQTT.BrokerURL != "" {
+		if len(a.MQTT.Brokers) == 0 {
+			a.MQTT.Brokers = []MQTTBroker{{
+				ID: "default", Name: "默认 Broker", Enabled: true, BrokerURL: a.MQTT.BrokerURL,
+				Username: a.MQTT.Username, Password: a.MQTT.Password, ClientID: a.MQTT.ClientID,
+			}}
+		}
+		a.MQTT.BrokerURL, a.MQTT.Username, a.MQTT.Password, a.MQTT.ClientID = "", "", "", ""
+		changed = true
+	}
+	return changed
 }

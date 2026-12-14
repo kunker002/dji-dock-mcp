@@ -48,17 +48,18 @@ type Event struct {
 type Service struct {
 	St       *store.Store
 	Settings *settings.Manager
-	GW       *dji.Gateway
+	Hub      *dji.Hub
 	OSS      *oss.Issuer
 	DataDir  string
 	Log      *slog.Logger
 
-	mu       sync.RWMutex
-	rt       map[string]*runtime
-	lastSeen map[string]int64
-	liveCaps map[string]*dji.LiveCapacity
-	lives    map[string]*LiveStream
-	events   []Event
+	mu        sync.RWMutex
+	rt        map[string]*runtime
+	lastSeen  map[string]int64
+	devBroker map[string]string
+	liveCaps  map[string]*dji.LiveCapacity
+	lives     map[string]*LiveStream
+	events    []Event
 
 	timersMu sync.Mutex
 	timers   map[string]*time.Timer
@@ -67,13 +68,14 @@ type Service struct {
 func New(st *store.Store, sm *settings.Manager, issuer *oss.Issuer, dataDir string, log *slog.Logger) *Service {
 	s := &Service{
 		St: st, Settings: sm, OSS: issuer, DataDir: dataDir, Log: log,
-		rt:       map[string]*runtime{},
-		lastSeen: map[string]int64{},
-		liveCaps: map[string]*dji.LiveCapacity{},
-		lives:    map[string]*LiveStream{},
-		timers:   map[string]*time.Timer{},
+		rt:        map[string]*runtime{},
+		lastSeen:  map[string]int64{},
+		devBroker: map[string]string{},
+		liveCaps:  map[string]*dji.LiveCapacity{},
+		lives:     map[string]*LiveStream{},
+		timers:    map[string]*time.Timer{},
 	}
-	s.GW = dji.NewGateway(s, log.With("component", "mqtt"))
+	s.Hub = dji.NewHub(s, log.With("component", "mqtt"))
 	return s
 }
 
@@ -82,12 +84,9 @@ func (s *Service) WaylineDir() string { return filepath.Join(s.DataDir, "wayline
 // Start connects MQTT and starts background workers.
 func (s *Service) Start(ctx context.Context) {
 	_ = os.MkdirAll(s.WaylineDir(), 0o755)
-	s.connect(s.Settings.Get().MQTT)
+	s.syncBrokers(s.Settings.Get().MQTT)
 	s.Settings.OnChange(func(old, nw settings.All) {
-		if old.MQTT.BrokerURL != nw.MQTT.BrokerURL || old.MQTT.Username != nw.MQTT.Username ||
-			old.MQTT.Password != nw.MQTT.Password || old.MQTT.ClientID != nw.MQTT.ClientID {
-			s.connect(nw.MQTT)
-		}
+		s.syncBrokers(nw.MQTT)
 		if old.OSS != nw.OSS {
 			s.OSS.Invalidate()
 		}
@@ -96,8 +95,29 @@ func (s *Service) Start(ctx context.Context) {
 	go s.watchdog(ctx)
 }
 
-func (s *Service) connect(c settings.MQTT) {
-	s.GW.Connect(dji.Config{BrokerURL: c.BrokerURL, Username: c.Username, Password: c.Password, ClientID: c.ClientID})
+func (s *Service) syncBrokers(c settings.MQTT) {
+	cfgs := []dji.Config{}
+	for _, b := range c.Brokers {
+		if !b.Enabled || b.BrokerURL == "" {
+			continue
+		}
+		cfgs = append(cfgs, dji.Config{ID: b.ID, Name: b.Name, BrokerURL: b.BrokerURL, Username: b.Username, Password: b.Password, ClientID: b.ClientID})
+	}
+	s.Hub.Sync(cfgs)
+}
+
+// brokerOf returns the broker a gateway was last seen on ("" = unknown, use the first connected broker).
+func (s *Service) brokerOf(gatewaySN string) string {
+	s.mu.RLock()
+	b, ok := s.devBroker[gatewaySN]
+	s.mu.RUnlock()
+	if ok {
+		return b
+	}
+	if d, err := s.St.GetDevice(gatewaySN); err == nil {
+		return d.BrokerID
+	}
+	return ""
 }
 
 func (s *Service) serviceTimeout() time.Duration {
@@ -191,7 +211,7 @@ func (s *Service) CallService(ctx context.Context, a Actor, gatewaySN, method st
 	if data == nil {
 		data = map[string]any{}
 	}
-	rep, err := s.GW.CallService(ctx, gatewaySN, method, data, s.serviceTimeout())
+	rep, err := s.Hub.CallService(ctx, s.brokerOf(gatewaySN), gatewaySN, method, data, s.serviceTimeout())
 	switch {
 	case err != nil:
 		s.audit(a, gatewaySN, method, data, "error: "+err.Error())
@@ -271,7 +291,7 @@ func (s *Service) ListDevices(onlineOnly bool) ([]*DeviceView, error) {
 }
 
 func (s *Service) GetDevice(sn string, withRaw bool) (*DeviceView, error) {
-	d, err := s.St.GetDevice(sn)
+	d, err := s.St.FindDevice(sn)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrDeviceNotFound
 	}
@@ -281,9 +301,9 @@ func (s *Service) GetDevice(sn string, withRaw bool) (*DeviceView, error) {
 	return s.view(d, withRaw), nil
 }
 
-// gatewayOf returns the gateway SN that relays commands for sn.
+// gatewayOf resolves sn (SN, alias or callsign) and returns the gateway SN that relays commands for it.
 func (s *Service) gatewayOf(sn string) (string, *store.Device, error) {
-	d, err := s.St.GetDevice(sn)
+	d, err := s.St.FindDevice(sn)
 	if err != nil {
 		return "", nil, ErrDeviceNotFound
 	}

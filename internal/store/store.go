@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -128,6 +129,14 @@ func Open(dataDir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// Additive column migrations for databases created by older versions.
+	for _, stmt := range []string{
+		`ALTER TABLE devices ADD COLUMN broker_id TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
+	}
 	return &Store{db: db}, nil
 }
 
@@ -185,15 +194,16 @@ type Device struct {
 	CreatedAt       int64  `json:"created_at"`
 	UpdatedAt       int64  `json:"updated_at"`
 	LastSeenAt      int64  `json:"last_seen_at"`
+	BrokerID        string `json:"broker_id"`
 }
 
-const deviceCols = `sn,gateway_sn,domain,type,sub_type,model,callsign,nickname,workspace_id,bound,online,thing_version,firmware_version,created_at,updated_at,last_seen_at`
+const deviceCols = `sn,gateway_sn,domain,type,sub_type,model,callsign,nickname,workspace_id,bound,online,thing_version,firmware_version,created_at,updated_at,last_seen_at,broker_id`
 
 func scanDevice(sc interface{ Scan(...any) error }) (*Device, error) {
 	var d Device
 	var bound, online int
 	err := sc.Scan(&d.SN, &d.GatewaySN, &d.Domain, &d.Type, &d.SubType, &d.Model, &d.Callsign, &d.Nickname, &d.WorkspaceID,
-		&bound, &online, &d.ThingVersion, &d.FirmwareVersion, &d.CreatedAt, &d.UpdatedAt, &d.LastSeenAt)
+		&bound, &online, &d.ThingVersion, &d.FirmwareVersion, &d.CreatedAt, &d.UpdatedAt, &d.LastSeenAt, &d.BrokerID)
 	if err != nil {
 		return nil, err
 	}
@@ -204,12 +214,12 @@ func scanDevice(sc interface{ Scan(...any) error }) (*Device, error) {
 // UpsertDeviceTopo inserts or updates a device reported via update_topo.
 func (s *Store) UpsertDeviceTopo(d *Device) error {
 	t := now()
-	_, err := s.db.Exec(`INSERT INTO devices(sn,gateway_sn,domain,type,sub_type,model,thing_version,online,created_at,updated_at,last_seen_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO devices(sn,gateway_sn,domain,type,sub_type,model,thing_version,online,created_at,updated_at,last_seen_at,broker_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(sn) DO UPDATE SET gateway_sn=excluded.gateway_sn, domain=excluded.domain, type=excluded.type,
 		sub_type=excluded.sub_type, model=excluded.model, thing_version=excluded.thing_version, online=excluded.online,
-		updated_at=excluded.updated_at, last_seen_at=excluded.last_seen_at`,
-		d.SN, d.GatewaySN, d.Domain, d.Type, d.SubType, d.Model, d.ThingVersion, b2i(d.Online), t, t, t)
+		updated_at=excluded.updated_at, last_seen_at=excluded.last_seen_at, broker_id=excluded.broker_id`,
+		d.SN, d.GatewaySN, d.Domain, d.Type, d.SubType, d.Model, d.ThingVersion, b2i(d.Online), t, t, t, d.BrokerID)
 	return err
 }
 
@@ -249,6 +259,36 @@ func (s *Store) UpdateDeviceMeta(sn, nickname string, bound *bool) error {
 	}
 	_, err := s.db.Exec(`UPDATE devices SET nickname=?, updated_at=? WHERE sn=?`, nickname, now(), sn)
 	return err
+}
+
+// SetDeviceBroker remembers which MQTT broker a gateway is attached to.
+func (s *Store) SetDeviceBroker(sn, brokerID string) error {
+	_, err := s.db.Exec(`UPDATE devices SET broker_id=? WHERE sn=? AND broker_id<>?`, brokerID, sn, brokerID)
+	return err
+}
+
+// FindDevice looks a device up by SN, alias (nickname) or callsign (case-insensitive).
+func (s *Store) FindDevice(ref string) (*Device, error) {
+	if d, err := s.GetDevice(ref); err == nil {
+		return d, nil
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, ErrNotFound
+	}
+	d, err := scanDevice(s.db.QueryRow(`SELECT `+deviceCols+` FROM devices WHERE lower(nickname)=lower(?) OR lower(callsign)=lower(?)
+		ORDER BY (lower(nickname)=lower(?)) DESC, domain DESC LIMIT 1`, ref, ref, ref))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return d, err
+}
+
+// AliasTaken reports whether another device already uses alias.
+func (s *Store) AliasTaken(sn, alias string) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT count(*) FROM devices WHERE sn<>? AND (lower(nickname)=lower(?) OR sn=?)`, sn, alias, alias).Scan(&n)
+	return n > 0
 }
 
 func (s *Store) SetFirmwareVersion(sn, v string) error {

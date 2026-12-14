@@ -81,17 +81,18 @@ type CreateTaskInput struct {
 	TaskType             int    `json:"task_type,omitempty"`    // 0 immediate, 1 timed
 	ExecuteTime          int64  `json:"execute_time,omitempty"` // unix ms, for timed tasks
 	RthAltitude          int    `json:"rth_altitude,omitempty"` // 20-500 m
-	OutOfControlAction   int    `json:"out_of_control_action,omitempty"`
+	OutOfControlAction   *int   `json:"out_of_control_action,omitempty"`
 	RthMode              *int   `json:"rth_mode,omitempty"`
 	WaylinePrecisionType *int   `json:"wayline_precision_type,omitempty"`
 }
 
 // CreateFlightTask sends flighttask_prepare and, for immediate tasks, flighttask_execute.
 func (s *Service) CreateFlightTask(ctx context.Context, a Actor, in CreateTaskInput) (*store.FlightTask, error) {
-	dock, err := s.St.GetDevice(in.DockSN)
+	dock, err := s.St.FindDevice(in.DockSN)
 	if err != nil {
 		return nil, ErrDeviceNotFound
 	}
+	in.DockSN = dock.SN
 	if dock.Domain != dji.DomainDock {
 		return nil, fmt.Errorf("%s 不是机场设备", in.DockSN)
 	}
@@ -99,11 +100,32 @@ func (s *Service) CreateFlightTask(ctx context.Context, a Actor, in CreateTaskIn
 	if err != nil {
 		return nil, errors.New("航线不存在")
 	}
+	p, err := s.GetDockParams(dock.SN)
+	if err != nil {
+		return nil, err
+	}
 	if in.RthAltitude == 0 {
-		in.RthAltitude = 100
+		in.RthAltitude = int(p.RthAltitude)
 	}
 	if in.RthAltitude < 20 || in.RthAltitude > 1500 {
 		return nil, errors.New("rth_altitude 需在 20~1500 米之间")
+	}
+	if in.OutOfControlAction == nil {
+		v := p.OutOfControlAction
+		in.OutOfControlAction = &v
+	}
+	if in.RthMode == nil {
+		v := p.RthMode
+		in.RthMode = &v
+	}
+	if in.WaylinePrecisionType == nil && p.WaylinePrecisionType >= 0 {
+		v := p.WaylinePrecisionType
+		in.WaylinePrecisionType = &v
+	}
+	if in.TaskType == 0 {
+		if err := s.preflight(dock.SN, p); err != nil {
+			return nil, err
+		}
 	}
 	now := time.Now().UnixMilli()
 	switch in.TaskType {
@@ -118,7 +140,7 @@ func (s *Service) CreateFlightTask(ctx context.Context, a Actor, in CreateTaskIn
 	}
 	t := &store.FlightTask{
 		FlightID: uuid.NewString(), Name: in.Name, DockSN: in.DockSN, WaylineID: w.ID, TaskType: in.TaskType,
-		ExecuteTime: in.ExecuteTime, RthAltitude: in.RthAltitude, OutOfControlAction: in.OutOfControlAction, Status: "created",
+		ExecuteTime: in.ExecuteTime, RthAltitude: in.RthAltitude, OutOfControlAction: *in.OutOfControlAction, Status: "created",
 	}
 	if t.Name == "" {
 		t.Name = w.Name + " " + time.UnixMilli(in.ExecuteTime).Format("01-02 15:04")
@@ -134,7 +156,7 @@ func (s *Service) CreateFlightTask(ctx context.Context, a Actor, in CreateTaskIn
 		"file":                      map[string]any{"url": s.WaylineURL(w.ID), "fingerprint": w.Fingerprint},
 		"rth_altitude":              t.RthAltitude,
 		"out_of_control_action":     t.OutOfControlAction,
-		"exit_wayline_when_rc_lost": 1,
+		"exit_wayline_when_rc_lost": p.ExitWaylineWhenRcLost,
 	}
 	if in.RthMode != nil {
 		data["rth_mode"] = *in.RthMode

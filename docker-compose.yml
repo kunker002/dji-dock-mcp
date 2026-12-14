@@ -1,5 +1,5 @@
-# 一键体验：平台 + SRS 流媒体 + MinIO 对象存储
-# 启动后访问 http://<服务器IP>:8080 ，首次启动的管理员密码见 ADMIN_PASSWORD
+# 启动后访问 http://<服务器IP>:8080
+# 流媒体服务器（SRS / ZLMediaKit）和对象存储（OSS / MinIO）请自行部署，并在管理后台中配置地址。
 services:
   dji-dock-mcp:
     build: .
@@ -13,32 +13,7 @@ services:
       MQTT_EMBEDDED_WS_ADDR: ":8083"
     ports:
       - "8080:8080"   # 管理后台 / API / MCP / 航线下载
-      - "1883:1883"   # MQTT（机场接入）
-      - "8083:8083"   # MQTT over WebSocket
+      - "1883:1883"   # 内置 MQTT（机场接入）
+      - "8083:8083"   # 内置 MQTT over WebSocket
     volumes:
       - ./data:/data
-
-  srs:
-    image: ossrs/srs:5
-    restart: unless-stopped
-    command: ./objs/srs -c conf/docker.conf
-    ports:
-      - "1935:1935"   # RTMP 推流
-      - "8088:8080"   # HTTP-FLV / HLS 播放
-      - "1985:1985"   # HTTP API / WebRTC 信令
-      - "8000:8000/udp"
-    environment:
-      CANDIDATE: ${PUBLIC_IP:-127.0.0.1}
-
-  minio:
-    image: minio/minio:latest
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - ./data/minio:/data

@@ -95,16 +95,26 @@ func main() {
 	info := map[string]any{"embedded_broker": *embedded, "data_dir": *dataDir}
 	if *embedded {
 		// Make sure the platform has its own credential on the embedded broker.
-		if cur := sm.Get().MQTT; cur.Username == "" {
-			_, _ = sm.Update(func(a *settings.All) {
-				a.MQTT.Username = "platform"
-				a.MQTT.Password = fmt.Sprintf("%x", time.Now().UnixNano())
-				a.MQTT.BrokerURL = "tcp://127.0.0.1" + portOf(*mqttAddr)
-			})
-		}
+		// On first start, point the default broker at the embedded one with its own credential.
+		_, _ = sm.Update(func(a *settings.All) {
+			for i := range a.MQTT.Brokers {
+				b := &a.MQTT.Brokers[i]
+				if b.ID == "default" && b.Username == "" {
+					b.Username = "platform"
+					b.Password = fmt.Sprintf("%x", time.Now().UnixNano())
+					b.BrokerURL = "tcp://127.0.0.1" + portOf(*mqttAddr)
+				}
+			}
+		})
 		creds := func() []broker.Credential {
 			m := sm.Get().MQTT
-			return []broker.Credential{{Username: m.Username, Password: m.Password}, {Username: m.DeviceUsername, Password: m.DevicePassword}}
+			out := []broker.Credential{{Username: m.DeviceUsername, Password: m.DevicePassword}}
+			for _, b := range m.Brokers {
+				if b.Username != "" {
+					out = append(out, broker.Credential{Username: b.Username, Password: b.Password})
+				}
+			}
+			return out
 		}
 		if _, err := broker.Start(*mqttAddr, *mqttWS, creds, log); err != nil {
 			log.Error("start embedded broker", "err", err)
@@ -119,7 +129,7 @@ func main() {
 
 	svc := service.New(st, sm, oss.NewIssuer(), *dataDir, log)
 	svc.Start(ctx)
-	defer svc.GW.Close()
+	defer svc.Hub.Close()
 
 	mcpSrv := mcpserver.New(svc, version)
 	webFS := web.FS()

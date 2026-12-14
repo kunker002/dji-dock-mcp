@@ -111,6 +111,8 @@ func (s *sim) onServices(_ mqtt.Client, m mqtt.Message) {
 		go s.fly(d.FlightID)
 	case req.Method == "return_home":
 		s.flying = false
+	case req.Method == "takeoff_to_point":
+		s.flying, s.inDock, s.mode = true, 0, 4
 	}
 	s.mu.Unlock()
 	s.reply("thing/product/"+*dockSN+"/services_reply", req, map[string]any{"result": result, "output": map[string]any{"status": "ok"}})

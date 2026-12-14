@@ -102,6 +102,11 @@ func (s *Server) Handler() http.Handler {
 			fail(w, 400, err)
 			return
 		}
+		in.Nickname = strings.TrimSpace(in.Nickname)
+		if in.Nickname != "" && s.svc.St.AliasTaken(r.PathValue("sn"), in.Nickname) {
+			fail(w, 400, errors.New("别名已被其他设备使用"))
+			return
+		}
 		respond(w, map[string]any{"ok": true}, s.svc.SetDeviceMeta(r.PathValue("sn"), in.Nickname, in.Bound))
 	}))
 	mux.HandleFunc("DELETE /api/devices/{sn}", a(func(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +143,51 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		respond(w, map[string]any{"reply": rep}, err)
+	}))
+
+	mux.HandleFunc("GET /api/devices/{sn}/params", a(func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.svc.GetDockParams(r.PathValue("sn"))
+		respond(w, map[string]any{"params": p, "defaults": service.DefaultDockParams()}, err)
+	}))
+	mux.HandleFunc("PUT /api/devices/{sn}/params", a(func(w http.ResponseWriter, r *http.Request) {
+		var p service.DockParams
+		if err := decode(r, &p); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		respond(w, map[string]any{"ok": true}, s.svc.SaveDockParams(r.PathValue("sn"), p))
+	}))
+	mux.HandleFunc("POST /api/devices/{sn}/takeoff", a(func(w http.ResponseWriter, r *http.Request) {
+		var in service.TakeoffInput
+		if err := decode(r, &in); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		in.DockSN = r.PathValue("sn")
+		out, err := s.svc.TakeoffToPoint(r.Context(), s.actor(r), in)
+		respond(w, out, err)
+	}))
+	mux.HandleFunc("GET /api/mqtt/status", a(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.svc.Hub.Statuses()) }))
+	mux.HandleFunc("GET /api/geo/search", a(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		res, err := s.svc.SearchPlace(r.Context(), q.Get("keyword"), q.Get("city"), qint(r, "limit", 15))
+		respond(w, res, err)
+	}))
+	mux.HandleFunc("GET /api/geo/geocode", a(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		res, err := s.svc.Geocode(r.Context(), q.Get("address"), q.Get("city"))
+		respond(w, res, err)
+	}))
+	mux.HandleFunc("GET /api/geo/regeo", a(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		lat, err1 := strconv.ParseFloat(q.Get("lat"), 64)
+		lng, err2 := strconv.ParseFloat(q.Get("lng"), 64)
+		if err1 != nil || err2 != nil {
+			fail(w, 400, errors.New("lat/lng 不合法"))
+			return
+		}
+		res, err := s.svc.ReverseGeocode(r.Context(), lat, lng)
+		respond(w, res, err)
 	}))
 
 	mux.HandleFunc("GET /api/live", a(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.svc.Lives()) }))
@@ -326,15 +376,16 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			counts[d.Kind+"_online"]++
 		}
 	}
-	st, lastErr, broker := s.svc.GW.Status()
+	st, conn, total := s.svc.Hub.Summary()
 	tasks, _ := s.svc.St.ListFlightTasks("", 5)
 	writeJSON(w, 200, map[string]any{
 		"version": s.version,
-		"mqtt":    map[string]any{"status": st, "error": lastErr, "broker": broker},
+		"mqtt":    map[string]any{"status": st, "connected": conn, "total": total, "brokers": s.svc.Hub.Statuses()},
 		"counts":  counts,
 		"lives":   len(s.svc.Lives()),
 		"tasks":   tasks,
 		"runtime": s.info,
+		"amap":    s.svc.Settings.Get().Map.AmapKey != "",
 		"mcp_url": strings.TrimRight(s.svc.Settings.Get().Platform.PublicBaseURL, "/") + "/mcp",
 	})
 }
@@ -360,7 +411,14 @@ func keep(newV, oldV string) string {
 func masked(a settings.All) settings.All {
 	a.Platform.AppKey = maskStr(a.Platform.AppKey)
 	a.Platform.AppLicense = maskStr(a.Platform.AppLicense)
-	a.MQTT.Password = maskStr(a.MQTT.Password)
+	brokers := make([]settings.MQTTBroker, len(a.MQTT.Brokers))
+	for i, b := range a.MQTT.Brokers {
+		b.Password = maskStr(b.Password)
+		brokers[i] = b
+	}
+	a.MQTT.Brokers = brokers
+	a.Map.AmapKey = maskStr(a.Map.AmapKey)
+	a.Map.AmapSecret = maskStr(a.Map.AmapSecret)
 	a.MQTT.DevicePassword = maskStr(a.MQTT.DevicePassword)
 	a.OSS.SecretKey = maskStr(a.OSS.SecretKey)
 	a.Live.GBAgentPwd = maskStr(a.Live.GBAgentPwd)
@@ -394,11 +452,36 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			if verr = json.Unmarshal(body, &v); verr != nil {
 				return
 			}
-			if !urlRe.MatchString(v.BrokerURL) {
-				verr = errors.New("broker_url 需以 tcp:// ssl:// ws:// wss:// 开头")
+			if len(v.Brokers) == 0 {
+				verr = errors.New("至少需要配置一个 MQTT Broker")
 				return
 			}
-			v.Password, v.DevicePassword = keep(v.Password, a.MQTT.Password), keep(v.DevicePassword, a.MQTT.DevicePassword)
+			old := map[string]settings.MQTTBroker{}
+			for _, b := range a.MQTT.Brokers {
+				old[b.ID] = b
+			}
+			seen := map[string]bool{}
+			for i := range v.Brokers {
+				b := &v.Brokers[i]
+				if b.ID == "" {
+					b.ID = randHex(4)
+				}
+				if seen[b.ID] {
+					verr = errors.New("Broker ID 重复: " + b.ID)
+					return
+				}
+				seen[b.ID] = true
+				if strings.TrimSpace(b.Name) == "" {
+					b.Name = b.ID
+				}
+				if !urlRe.MatchString(b.BrokerURL) {
+					verr = errors.New(b.Name + ": 地址需以 tcp:// ssl:// ws:// wss:// 开头")
+					return
+				}
+				b.Password = keep(b.Password, old[b.ID].Password)
+			}
+			v.BrokerURL, v.Username, v.Password, v.ClientID = "", "", "", ""
+			v.DevicePassword = keep(v.DevicePassword, a.MQTT.DevicePassword)
 			a.MQTT = v
 		case "live":
 			var v settings.Live
@@ -418,6 +501,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			v.SecretKey = keep(v.SecretKey, a.OSS.SecretKey)
 			a.OSS = v
+		case "map":
+			var v settings.Map
+			if verr = json.Unmarshal(body, &v); verr != nil {
+				return
+			}
+			v.AmapKey, v.AmapSecret = keep(v.AmapKey, a.Map.AmapKey), keep(v.AmapSecret, a.Map.AmapSecret)
+			a.Map = v
 		case "mcp":
 			var v settings.MCP
 			if verr = json.Unmarshal(body, &v); verr != nil {

@@ -13,9 +13,9 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
-// Handler receives inbound device messages.
+// Handler receives inbound device messages. brokerID identifies the broker the message arrived on.
 type Handler interface {
-	HandleMessage(kind, sn, suffix string, msg *Message, raw []byte)
+	HandleMessage(brokerID, kind, sn, suffix string, msg *Message, raw []byte)
 }
 
 // Gateway owns the MQTT connection to the broker the devices are attached to.
@@ -31,6 +31,8 @@ type Gateway struct {
 }
 
 type Config struct {
+	ID        string
+	Name      string
 	BrokerURL string
 	Username  string
 	Password  string
@@ -88,11 +90,11 @@ func (g *Gateway) Connect(cfg Config) {
 		if err := tok.Error(); err != nil {
 			g.setStatus("connected", "subscribe: "+err.Error())
 		}
-		g.log.Info("mqtt connected", "broker", cfg.BrokerURL)
+		g.log.Info("mqtt connected", "id", cfg.ID, "broker", cfg.BrokerURL)
 	}
 	opts.OnConnectionLost = func(_ mqtt.Client, err error) {
 		g.setStatus("reconnecting", err.Error())
-		g.log.Warn("mqtt connection lost", "err", err)
+		g.log.Warn("mqtt connection lost", "id", cfg.ID, "err", err)
 	}
 	opts.OnReconnecting = func(_ mqtt.Client, _ *mqtt.ClientOptions) { g.setStatus("reconnecting", g.lastErr) }
 	g.client = mqtt.NewClient(opts)
@@ -104,7 +106,7 @@ func (g *Gateway) Connect(cfg Config) {
 		tok.Wait()
 		if err := tok.Error(); err != nil {
 			g.setStatus("error", err.Error())
-			g.log.Error("mqtt connect failed", "err", err)
+			g.log.Error("mqtt connect failed", "id", cfg.ID, "err", err)
 		}
 	}()
 }
@@ -127,7 +129,16 @@ func (g *Gateway) Close() {
 	defer g.mu.Unlock()
 	if g.client != nil {
 		g.client.Disconnect(500)
+		g.client = nil
 	}
+	g.status = "disconnected"
+}
+
+// Connected reports whether the MQTT connection is up.
+func (g *Gateway) Connected() bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.client != nil && g.client.IsConnectionOpen()
 }
 
 func (g *Gateway) onMessage(_ mqtt.Client, m mqtt.Message) {
@@ -146,7 +157,10 @@ func (g *Gateway) onMessage(_ mqtt.Client, m mqtt.Message) {
 			return
 		}
 	}
-	g.handler.HandleMessage(kind, sn, suffix, &msg, m.Payload())
+	g.mu.RLock()
+	id := g.cfg.ID
+	g.mu.RUnlock()
+	g.handler.HandleMessage(id, kind, sn, suffix, &msg, m.Payload())
 }
 
 var ErrNotConnected = errors.New("MQTT 未连接")

@@ -98,10 +98,11 @@ func PushURL(c settings.Live, gateway, sn, camera, video string) (string, error)
 
 // Cameras lists streamable cameras for a gateway (from live_capacity) and their play URLs.
 func (s *Service) Cameras(sn string) ([]Camera, error) {
-	gw, _, err := s.gatewayOf(sn)
+	gw, dev, err := s.gatewayOf(sn)
 	if err != nil {
 		return nil, err
 	}
+	sn = dev.SN
 	cfg := s.Settings.Get().Live
 	s.mu.RLock()
 	_, cached := s.liveCaps[gw]
@@ -151,10 +152,11 @@ type StartLiveInput struct {
 
 // StartLive asks a device to push a camera stream to the configured push address.
 func (s *Service) StartLive(ctx context.Context, a Actor, in StartLiveInput) (*LiveStream, error) {
-	gw, _, err := s.gatewayOf(in.SN)
+	gw, dev, err := s.gatewayOf(in.SN)
 	if err != nil {
 		return nil, err
 	}
+	in.SN = dev.SN
 	camera, video := in.CameraIndex, in.VideoIndex
 	if camera == "" {
 		cams, _ := s.Cameras(in.SN)
@@ -198,10 +200,11 @@ func (s *Service) resolveVideoID(sn, camera, video string) (string, string, erro
 		gw, _, err := s.gatewayOf(parts[0])
 		return gw, sn, err
 	}
-	gw, _, err := s.gatewayOf(sn)
+	gw, dev, err := s.gatewayOf(sn)
 	if err != nil {
 		return "", "", err
 	}
+	sn = dev.SN
 	if camera == "" {
 		s.mu.RLock()
 		for id, l := range s.lives {

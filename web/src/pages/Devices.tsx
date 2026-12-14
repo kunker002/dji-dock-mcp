@@ -9,6 +9,7 @@ import { del, get, post, put, type Camera, type Device, type LiveStream } from '
 import { fmtTime, qualityOptions } from '../util'
 import Player from '../components/Player'
 import JsonView from '../components/JsonView'
+import DockParams from '../components/DockParams'
 
 const kindTag: Record<string, React.ReactNode> = {
   dock: <Tag color="blue">机场</Tag>,
@@ -196,7 +197,7 @@ function DeviceDrawer({ sn, onClose }: { sn?: string; onClose: () => void }) {
   const { data: d } = usePoll<Device>(sn ? `/api/devices/${sn}` : null, 3000)
   const gw = d?.kind === 'dock' ? d.sn : d?.gateway_sn
   return (
-    <Drawer width={820} open={!!sn} onClose={onClose} title={d ? `${d.callsign || d.nickname || d.sn} · ${d.model_name}` : sn} destroyOnHidden>
+    <Drawer width={820} open={!!sn} onClose={onClose} title={d ? `${d.nickname || d.callsign || d.sn} · ${d.model_name}` : sn} destroyOnHidden>
       {d && (
         <Tabs items={[
           {
@@ -204,6 +205,9 @@ function DeviceDrawer({ sn, onClose }: { sn?: string; onClose: () => void }) {
               <Space direction="vertical" style={{ width: '100%' }}>
                 <Descriptions bordered size="small" column={2}>
                   <Descriptions.Item label="SN">{d.sn}</Descriptions.Item>
+                  <Descriptions.Item label="别名">{d.nickname || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="设备名称">{d.callsign || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="MQTT Broker">{d.broker_id || '-'}</Descriptions.Item>
                   <Descriptions.Item label="状态">{d.online ? <Badge status="success" text="在线" /> : <Badge status="default" text="离线" />}</Descriptions.Item>
                   <Descriptions.Item label="型号">{d.model_name} ({d.model})</Descriptions.Item>
                   <Descriptions.Item label="网关">{d.gateway_sn}</Descriptions.Item>
@@ -218,6 +222,7 @@ function DeviceDrawer({ sn, onClose }: { sn?: string; onClose: () => void }) {
             ),
           },
           { key: 'live', label: '直播', children: <LivePanel sn={d.sn} /> },
+          ...(d.kind === 'dock' ? [{ key: 'params', label: '安全起飞参数', children: <DockParams sn={d.sn} /> }] : []),
           ...(gw ? [{ key: 'ctl', label: '控制', children: <ControlPanel d={d.kind === 'dock' ? d : { ...d, sn: gw, kind: 'other' as const }} /> }] : []),
           { key: 'osd', label: 'OSD 原始数据', children: <JsonView value={d.osd || {}} /> },
           { key: 'state', label: 'State 原始数据', children: <JsonView value={d.state || {}} /> },
@@ -248,7 +253,8 @@ export default function Devices() {
       <Card>
         <Table<Device> rowKey="sn" loading={loading && !data} dataSource={data || []}
           columns={[
-            { title: '名称', render: (_, d) => <a onClick={() => setSel(d.sn)}>{d.nickname || d.callsign || d.sn}</a> },
+            { title: '别名', render: (_, d) => <a onClick={() => setSel(d.sn)}>{d.nickname || <Typography.Text type="secondary">未设置</Typography.Text>}</a> },
+            { title: '设备名称', dataIndex: 'callsign' },
             { title: 'SN', dataIndex: 'sn', render: (v) => <span className="mono">{v}</span> },
             { title: '类型', dataIndex: 'kind', render: (k) => kindTag[k] },
             { title: '型号', dataIndex: 'model_name' },
@@ -259,7 +265,7 @@ export default function Devices() {
               title: '操作', render: (_, d) => (
                 <Space>
                   <a onClick={() => setSel(d.sn)}>详情</a>
-                  <a onClick={() => { setEdit(d); form.setFieldsValue({ nickname: d.nickname }) }}>备注</a>
+                  <a onClick={() => { setEdit(d); form.setFieldsValue({ nickname: d.nickname }) }}>设置别名</a>
                   <Popconfirm title="从平台删除该设备记录？（设备再次上线会自动出现）" onConfirm={async () => { await del(`/api/devices/${d.sn}`); reload() }}>
                     <a style={{ color: '#ff4d4f' }}>删除</a>
                   </Popconfirm>
@@ -269,12 +275,12 @@ export default function Devices() {
           ]} />
       </Card>
       <DeviceDrawer sn={sel} onClose={() => setSel(undefined)} />
-      <Drawer open={!!edit} title="设备备注" onClose={() => setEdit(undefined)} width={400}
+      <Drawer open={!!edit} title={`设置别名 · ${edit?.sn}`} onClose={() => setEdit(undefined)} width={400}
         extra={<Button type="primary" onClick={async () => {
           const v = form.getFieldsValue()
           try { await put(`/api/devices/${edit!.sn}`, { nickname: v.nickname }); message.success('已保存'); setEdit(undefined); reload() } catch (e: any) { message.error(e.message) }
         }}>保存</Button>}>
-        <Form form={form} layout="vertical"><Form.Item name="nickname" label="备注名"><Input /></Form.Item></Form>
+        <Form form={form} layout="vertical"><Form.Item name="nickname" label="别名" extra="别名需唯一，MCP 工具中可直接用别名代替 SN，如「1号机场」"><Input /></Form.Item></Form>
       </Drawer>
     </>
   )

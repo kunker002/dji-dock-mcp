@@ -57,6 +57,7 @@ export interface Device {
   firmware_version: string
   thing_version: string
   last_seen_at: number
+  broker_id: string
   osd_at?: number
   summary?: Record<string, any>
   osd?: Record<string, any>

@@ -11,7 +11,14 @@ import (
 )
 
 // HandleMessage implements dji.Handler.
-func (s *Service) HandleMessage(kind, sn, suffix string, msg *dji.Message, raw []byte) {
+func (s *Service) HandleMessage(brokerID, kind, sn, suffix string, msg *dji.Message, raw []byte) {
+	s.mu.Lock()
+	prev, known := s.devBroker[sn]
+	s.devBroker[sn] = brokerID
+	s.mu.Unlock()
+	if !known || prev != brokerID {
+		_ = s.St.SetDeviceBroker(sn, brokerID)
+	}
 	switch {
 	case kind == "sys" && suffix == dji.TopicStatus:
 		s.onStatus(sn, msg)
@@ -40,25 +47,26 @@ func (s *Service) onStatus(gw string, msg *dji.Message) {
 		if d, err := s.St.GetDevice(gw); err == nil && d.Domain != 0 {
 			_ = s.St.SetSubDevicesOffline(gw, nil)
 			_ = s.St.SetDeviceOnline(gw, false)
-			_ = s.GW.Publish(dji.SysTopic(gw, "status_reply"), msg.Reply(map[string]any{"result": 0}))
+			_ = s.Hub.Publish(s.brokerOf(gw), dji.SysTopic(gw, "status_reply"), msg.Reply(map[string]any{"result": 0}))
 			return
 		}
 	}
+	broker := s.brokerOf(gw)
 	_ = s.St.UpsertDeviceTopo(&store.Device{
 		SN: gw, GatewaySN: gw, Domain: t.Domain, Type: t.Type, SubType: t.SubType,
-		Model: dji.ModelKey(t.Domain, t.Type, t.SubType), ThingVersion: t.ThingVersion, Online: true,
+		Model: dji.ModelKey(t.Domain, t.Type, t.SubType), ThingVersion: t.ThingVersion, Online: true, BrokerID: broker,
 	})
 	keep := []string{}
 	for _, sd := range t.SubDevices {
 		keep = append(keep, sd.SN)
 		_ = s.St.UpsertDeviceTopo(&store.Device{
 			SN: sd.SN, GatewaySN: gw, Domain: sd.Domain, Type: sd.Type, SubType: sd.SubType,
-			Model: dji.ModelKey(sd.Domain, sd.Type, sd.SubType), ThingVersion: sd.ThingVersion, Online: true,
+			Model: dji.ModelKey(sd.Domain, sd.Type, sd.SubType), ThingVersion: sd.ThingVersion, Online: true, BrokerID: broker,
 		})
 	}
 	_ = s.St.SetSubDevicesOffline(gw, keep)
 	s.Log.Info("update_topo", "gateway", gw, "model", dji.ModelName(t.Domain, t.Type, t.SubType), "sub_devices", keep)
-	_ = s.GW.Publish(dji.SysTopic(gw, "status_reply"), msg.Reply(map[string]any{"result": 0}))
+	_ = s.Hub.Publish(broker, dji.SysTopic(gw, "status_reply"), msg.Reply(map[string]any{"result": 0}))
 }
 
 func (s *Service) onTelemetry(sn string, msg *dji.Message, isOSD bool) {
@@ -138,7 +146,7 @@ func (s *Service) onEvent(gw string, msg *dji.Message) {
 		}
 	}
 	if msg.NeedReply == 1 {
-		_ = s.GW.Publish(dji.ThingTopic(gw, "events_reply"), msg.Reply(map[string]any{"result": 0}))
+		_ = s.Hub.Publish(s.brokerOf(gw), dji.ThingTopic(gw, "events_reply"), msg.Reply(map[string]any{"result": 0}))
 	}
 }
 
@@ -225,7 +233,7 @@ func (s *Service) onRequest(gw string, msg *dji.Message) {
 		if output != nil {
 			data["output"] = output
 		}
-		if err := s.GW.Publish(dji.ThingTopic(gw, "requests_reply"), msg.Reply(data)); err != nil {
+		if err := s.Hub.Publish(s.brokerOf(gw), dji.ThingTopic(gw, "requests_reply"), msg.Reply(data)); err != nil {
 			s.Log.Warn("requests_reply failed", "method", msg.Method, "err", err)
 		}
 	}

@@ -5,7 +5,10 @@
 
 - 后台可配置 **推流地址**、**播放地址**（FLV / HLS / WebRTC / RTMP 模板）、**OSS 存储**（阿里云 / AWS S3 / MinIO，支持 STS 临时凭证）
 - 对外提供 **MCP 服务**（Streamable HTTP，API Key 鉴权），可查询设备、开直播拿播放地址、控制机场、下发航线任务
-- 内置 MQTT Broker（也可连接外部 EMQX 等），SQLite 存储，无需 CGO
+- 可配置 **多个 MQTT Broker** 同时连接（如多个站点），指令自动发往设备所在的 Broker；也自带内置 Broker
+- 机场 **别名**、每个机场的 **安全起飞参数**（安全起飞高度、返航高度、失控动作、风速/降雨/电量起飞限制等）
+- 接入 **高德地图**：地名 / POI 搜索、地名转经纬度、逆地理编码，自动 GCJ-02 → WGS-84，可"起飞前往某地"
+- SQLite 存储，无需 CGO
 
 > 参考：[guipie/dji_vue](https://github.com/guipie/dji_vue)、大疆官方 [Cloud API 文档](https://developer.dji.com/doc/cloud-api-tutorial/cn/) 与 [DJI-Cloud-API-Demo](https://github.com/dji-sdk/DJI-Cloud-API-Demo) 的协议定义。
 
@@ -40,13 +43,14 @@
 
 ## 快速开始
 
-### Docker Compose（平台 + SRS + MinIO）
+### Docker Compose
 
 ```bash
-ADMIN_PASSWORD='YourStrongPass' PUBLIC_IP=192.168.1.10 docker compose up -d --build
+ADMIN_PASSWORD='YourStrongPass' docker compose up -d --build
 ```
 
-打开 `http://<服务器IP>:8080`，用 `admin / YourStrongPass` 登录。
+打开 `http://<服务器IP>:8080`，用 `admin / YourStrongPass` 登录。compose 只包含本程序，流媒体服务器（SRS / ZLMediaKit）
+和对象存储（阿里云 OSS / MinIO）请自行部署，然后在后台填写地址。
 
 ### 源码编译
 
@@ -80,7 +84,10 @@ make build    # 输出 bin/dji-dock-mcp、bin/dock-simulator
 | --- | --- |
 | 系统配置 → **直播推流** | 推流协议 `url_type`（RTMP / WHIP / GB28181 / Agora）、**推流地址模板**、**播放地址模板**（FLV/HLS/WebRTC/RTMP）、默认清晰度。模板变量：`{sn}` `{gateway}` `{camera}` `{video}` `{stream}`（= `{sn}_{camera}`） |
 | 系统配置 → **OSS 存储** | 类型（ali/aws/minio）、Endpoint、Bucket、Region、AK/SK、凭证方式（STS 推荐 / 静态）、RoleArn、有效期、对象前缀、**媒体访问地址前缀**，可一键测试获取凭证 |
-| 系统配置 → **平台与 MQTT** | App ID/Key/License、NTP、组织 ID、组织名、绑定码、是否自动接受绑定、**平台对外地址**；MQTT Broker 地址、平台账号、设备接入账号、指令超时 |
+| 系统配置 → **平台与 MQTT** | **多个 MQTT Broker**（名称、地址、账号、启用开关、实时连接状态）、内置 Broker 的设备接入账号、指令超时；App ID/Key/License、NTP、组织 ID、组织名、绑定码、是否自动接受绑定、**平台对外地址** |
+| 系统配置 → **高德地图** | 高德 Web 服务 Key、数字签名私钥（可选）、默认城市 |
+| **设备管理** | 设置机场 **别名**（唯一，MCP 中可用别名代替 SN）；机场详情 →「安全起飞参数」；直播预览、远程调试 |
+| **地名搜索** | 地名 / POI 搜索、地址转经纬度、经纬度转地址，结果可一键「起飞前往」 |
 | **MCP 服务** | 开关、是否要求 API Key、是否允许控制类工具、是否允许原始指令；API Key 管理；客户端接入示例 |
 
 示例（SRS）：
@@ -107,6 +114,28 @@ make build    # 输出 bin/dji-dock-mcp、bin/dock-simulator
 | --- | --- |
 | 设备 → 平台 | `sys/product/+/status`（update_topo 上下线）、`osd`、`state`（固件版本、live_capacity）、`events`（flighttask_progress、file_upload_callback、hms、flighttask_ready、各类指令进度，`need_reply` 自动回复）、`requests`（config、airport_bind_status、airport_organization_get、airport_organization_bind、storage_config_get、flighttask_resource_get、flight_areas_get） |
 | 平台 → 设备 | `services`：live_start_push / live_stop_push / live_set_quality / live_lens_change、debug_mode_open/close、cover_open/close、drone_open/close、device_reboot、charge_open/close、putter_open/close、supplement_light_open/close、drone_format、device_format、return_home / return_home_cancel、flighttask_prepare / execute / pause / recovery / undo，以及任意原始 services 指令 |
+
+## 多个 MQTT Broker
+
+每个 Broker 都会被同时连接。平台会记住每台设备是从哪个 Broker 上报的，下发指令、回复设备请求时自动走同一个 Broker；
+因此不同站点的机场可以接入不同的 EMQX / 内置 Broker。旧版本的单 Broker 配置会在启动时自动迁移为「默认 Broker」。
+
+## 安全起飞参数
+
+每个机场单独保存，未设置时使用默认值：
+
+| 参数 | 默认 | 用途 |
+| --- | --- | --- |
+| 安全起飞高度 | 100 m | takeoff_to_point |
+| 返航高度 / 返航模式 | 100 m / 设定高度 | 航线任务、一键起飞 |
+| 指点飞行高度 / 模式 / 失联动作 | 100 m / 设定高度 / 执行遥控器失控动作 | 一键起飞、指点飞行 |
+| 遥控器失控动作 | 返航 | 一键起飞 |
+| 航线失控动作 / 航线中失联 | 返航 / 退出航线执行失控动作 | 航线任务 |
+| 航线精度 | 不下发 | 航线任务（GNSS / RTK） |
+| 最大速度 | 12 m/s | 一键起飞、指点飞行 |
+| 起飞最低电量 / 最大风速 / 降雨禁飞 | 30% / 12 m/s / 是 | 立即执行的航线任务和一键起飞前的安全检查（取机场 OSD） |
+
+目标高度按「机场椭球高（OSD `height`）+ 相对高度」换算；也可直接传 `absolute_height`（椭球高）。
 
 ## MCP 服务
 
@@ -149,10 +178,15 @@ JSON 配置（Cursor / Claude Desktop 等支持 HTTP 的客户端）：
 | `list_media` | 媒体文件及访问链接 | 查询 |
 | `list_hms_alerts` | HMS 告警 | 查询 |
 | `get_recent_events` | 最近设备事件 | 查询 |
-| `get_platform_info` | 平台、直播模板、OSS（不含密钥） | 查询 |
+| `get_dock_safety_params` | 机场安全起飞参数 | 查询 |
+| `takeoff_to_point` | 一键起飞到目标点（经纬度或地名），使用机场安全参数并做起飞前检查 | 控制 |
+| `fly_to_point` / `fly_to_point_stop` | 空中指点飞行 / 停止 | 控制 |
+| `search_place` | 高德地名 / POI 搜索（返回 WGS-84 与 GCJ-02） | 查询 |
+| `geocode` / `reverse_geocode` | 地址转经纬度 / 经纬度转地址 | 查询 |
+| `get_platform_info` | 平台、MQTT 连接、直播模板、OSS（不含密钥） | 查询 |
 | `send_service_command` | 任意 services 指令（默认关闭） | 控制 |
 
-所有控制操作（后台或 MCP 发起）都会写入「事件与审计 → 指令审计」。关闭「允许控制类工具」后 MCP 只能查询。
+所有 `sn` / `dock_sn` 参数都可以填设备别名（如「1号机场」）。所有控制操作（后台或 MCP 发起）都会写入「事件与审计 → 指令审计」。关闭「允许控制类工具」后 MCP 只能查询。
 
 ## 本地联调（无需硬件）
 
